@@ -1,12 +1,12 @@
 # ComfyUI-GiftHelperSuite
 
-**v0.6.1 · 2026-09-17** · [更新记录](CHANGELOG.md) · [示例工作流](example_workflows/README.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
+**v0.7.0 · 2026-12-14** · [更新记录](CHANGELOG.md) · [示例工作流](example_workflows/README.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
 
 面向 **AI 礼物动效、直播间合成、自动视频抠像和 RGBA ICON** 的 ComfyUI 工具包。
 
 Tools for AI gift effects, livestream compositing, adaptive video matting and RGBA ICON preparation.
 
-原有合成、色键和序列工具直接使用 ComfyUI 的 PyTorch；视频抠像通过外部 MatAnyone2 / RMBG 节点完成模型推理。**自动下载权重不等于自动安装插件或 Python 依赖。**
+**[黑底礼物双通道抠像](example_workflows/Gift_Black_Background_Dual_Matting.json)** 将 RMBG 3.0 与 MatAnyone2 提取的主体叠在原片 Unmult 光效上，输出直播间预览、左右打包和对比视频。首次使用请按[安装指南](README_VIDEO_MATTING.md)准备四个外部插件和三份模型文件。
 
 ## 功能与文档
 
@@ -43,7 +43,9 @@ git pull --ff-only
 | --- | --- |
 | 本包合成、PostFX、色键、遮罩、RGBA 工具和 ICON 恢复节点本身 | 不需要下载推理模型 |
 | 视频读取与编码 | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) |
-| 自动视频抠像完整示例 | [ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone)（需支持 MatAnyone2）、[ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG)、VideoHelperSuite、[KJNodes](https://github.com/kijai/ComfyUI-KJNodes) |
+| 两个视频抠像示例共用 | [ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone)（MatAnyone2）、VideoHelperSuite、[Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack)（MaskListToMaskBatch） |
+| 黑底礼物双通道抠像 | 另装 [KJNodes](https://github.com/kijai/ComfyUI-KJNodes)，准备支持 Fibo2 的 ComfyUI 和 [RMBG 3.0 模型文件](README_VIDEO_MATTING.md) |
+| 原版自动视频抠像 | 另装 [ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG) |
 | 完整 ICON 示例 | 模板中指定的 Klein 模型及上游节点；不是仅安装 ICON 恢复节点就能运行整条流 |
 
 外部插件的 requirements 应使用**启动 ComfyUI 的同一个 Python 环境**安装。本包不会在执行节点时静默 git clone、pip install 或升级 torch/CUDA。
@@ -74,9 +76,10 @@ git pull --ff-only
 | [Gift PostFX Example](example_workflows/Gift_PostFX_Example.json) | 视频后处理与贴底合成 | 内置示例视频 / 背景；不需要推理模型 |
 | [Gift Chroma Master Example](example_workflows/Gift_Chroma_Master_Example.json) | 色键、去溢色与透明合成 | 内置示例视频 / 背景；不需要推理模型 |
 | [Gift Auto Video Matting](example_workflows/Gift_Auto_Video_Matting.json) | 自动前景遮罩与裸眼 3D 合成 | 复用内置视频 / 背景；需要抠像相关模型 |
+| [黑底礼物双通道抠像](example_workflows/Gift_Black_Background_Dual_Matting.json) | 主体保护、光效还原、三路 30 fps 输出 | 内置星环测试片和背景，详见[模型清单](README_VIDEO_MATTING.md) |
 | [Gift Icon Auto Restore Production](example_workflows/Gift_Icon_Auto_Restore_Production.json) | Klein → 色键 → 光效恢复 → ICON 输出 | 自行上传源图、准备模板指定的模型 |
 
-前三个视频示例引用 `example_workflows/assets` 中的素材。插件启动时会把两段视频、一张背景图安全复制到 `ComfyUI/input` 根目录；已有同名但内容不同的文件会保留并提示冲突。
+四个视频示例引用 `example_workflows/assets` 中的素材。插件启动时会把三段视频和一张背景图复制到 `ComfyUI/input` 根目录，遇到同名异内容的文件会保留原文件并提示冲突。
 
 - 设置 `GIFT_HELPER_SKIP_EXAMPLE_ASSETS=1` 可关闭素材复制；这与模型下载开关无关。
 - 如复制被禁用或发生冲突，可从[素材目录](example_workflows/assets)手工放置文件。
@@ -141,12 +144,13 @@ Packed 支持三种尺寸：
                                              MASK 列表合并 → 渐变合成
 ```
 
-三个节点位于 `GiftHelperSuite/Video Matting`：
+`GiftHelperSuite/Video Matting` 包含四个节点。
 
 | 节点 ID | 功能 |
 | --- | --- |
 | `GiftAutoShotSplit` | TransNetV2 自动切镜及局部硬切点对齐，输出镜头列表 |
 | `GiftMaskCheckFrames` | 按间隔抽帧，包含每镜头首帧和尾帧 |
+| `GiftRMBG3CheckFrames` | 用原生 Fibo2、采样器和 VAE 逐帧生成与原片对齐的检查遮罩 |
 | `GiftAdaptiveMatting` | 时序传播、稀疏分歧判断、重新初始化与局部反向回补 |
 
 主要默认值：`interval=12`、`disagreement_threshold=0.025`、`focus_ratio=0.6`、`n_warmup=10`、`max_internal_size=1024`。
@@ -192,7 +196,7 @@ Packed 支持三种尺寸：
 
 ## 节点索引
 
-当前共 **20 个节点**。下表为可在工作流 JSON 中使用的正式 ID。
+当前共 **21 个节点**。下表为可在工作流 JSON 中使用的正式 ID。
 
 | 节点 ID | 用途 |
 | --- | --- |
@@ -200,6 +204,7 @@ Packed 支持三种尺寸：
 | `FastGiftPostFX` | 批量视频后处理 |
 | `GiftAutoShotSplit` | 自动切镜 |
 | `GiftMaskCheckFrames` | 稀疏检查帧 |
+| `GiftRMBG3CheckFrames` | RMBG 3.0 检查帧抠像 |
 | `GiftAdaptiveMatting` | 自适应视频抠像 |
 | `GiftChromaMaster` | 一体化色键 |
 | `GiftChromaMasterKeyer` | 基础幕色键控 |
@@ -220,7 +225,7 @@ Packed 支持三种尺寸：
 ## 兼容与迁移
 
 - 旧合成节点 ID 保持不变；新增前景输入是可选项，普通非裸眼 3D 流程不需要接入。
-- 自动抠像不再依赖 `ComfyUI-Video-Segmentation` 或旧研究包，但仍需要独立的 MatAnyone2 / RMBG 推理代码。
+- 从独立版 `GiftRMBG3CheckFrames` 迁移时，请先将旧目录移到 `custom_nodes` 外备份，重启后原节点 ID 和连线仍然有效。MatAnyone2 仍由外部插件提供。
 - 不会自动覆盖旧工作流、卸载旧插件或注册重复的 Research 别名。请在副本上迁移：
 
 | 旧节点 ID | 新节点 ID |
@@ -247,7 +252,7 @@ python -m unittest discover -s tests -p "test_*.py"
 
 单元测试不下载模型。视频抠像功能合并时另做了空模型目录下载、离线复用，以及同参数 124 帧迁移对照；详见[更新记录](CHANGELOG.md)。短片对照不代表所有素材质量都已通过。
 
-版本号由入口 `__version__` 导出；README 与 CHANGELOG 同步维护。此版本为 **v0.6.1**，不意味着已发布到 Comfy Registry。
+版本号由入口 `__version__` 导出，README 与 CHANGELOG 同步维护。当前 Git 版本为 **v0.7.0**。
 
 ## 许可与作者
 

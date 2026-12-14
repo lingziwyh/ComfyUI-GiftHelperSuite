@@ -23,9 +23,36 @@ def matanyone_backend():
         )
     package = node.__module__.rsplit(".", 1)[0]
     backend = importlib.import_module(package + ".mat_anyone2")
-    if not all(hasattr(backend, name) for name in ("get_matanyone2_model", "InferenceCore", "warming_up2")):
+    if not all(hasattr(backend, name) for name in ("InferenceCore", "warming_up2")):
         raise RuntimeError("Update FuouM/ComfyUI-MatAnyone: incompatible MatAnyone2 backend")
     return backend
+
+
+def load_matanyone2(backend, checkpoint, device):
+    """Use the complete checkpoint without bootstrapping separate ResNet weights."""
+    from omegaconf import OmegaConf
+
+    config = Path(backend.__file__).parent / "src" / "matanyone2" / "config"
+    try:
+        module = importlib.import_module(".src.matanyone2.model.matanyone2", backend.__package__)
+        model_cfg = OmegaConf.load(config / "model" / "base.yaml")
+        cfg = OmegaConf.load(config / "eval_matanyone_config.yaml")
+    except (ModuleNotFoundError, FileNotFoundError) as exc:
+        raise RuntimeError(
+            "Check FuouM/ComfyUI-MatAnyone and its dependencies (tested with 87cbce38). "
+            f"Missing MatAnyone2 component: {exc}"
+        ) from exc
+
+    # Hydra's training defaults are not used by the single-object inference path.
+    cfg.pop("defaults", None)
+    cfg.pop("hydra", None)
+    model_cfg.pretrained_resnet = False
+    cfg.model = model_cfg
+    cfg.weights = str(checkpoint)
+    OmegaConf.resolve(cfg)
+    model = module.MatAnyone2(cfg, single_object=True).to(device).eval()
+    model.load_weights(torch.load(checkpoint, map_location=device, weights_only=True))
+    return model
 
 
 class GiftAutoShotSplit:
@@ -135,11 +162,79 @@ class GiftMaskCheckFrames:
         return images[indices].clone(), json.dumps(indices)
 
 
+class GiftRMBG3CheckFrames:
+    """Run the native Fibo2 edit pipeline separately on each sampled frame."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        import comfy.samplers
+
+        return {"required": {
+            "images": ("IMAGE",),
+            "model": ("MODEL",),
+            "clip": ("CLIP",),
+            "vae": ("VAE",),
+            "prompt": ("STRING", {"multiline": True, "default": (
+                "Generate a detailed grayscale alpha matte. Map the opaque foreground to white "
+                "and the background to black. Produce soft, anti-aliased grayscale gradients "
+                "at the edges of the subject to represent fine details and transparency."
+            )}),
+            "seed": ("INT", {"default": 42, "min": 0, "max": 0xffffffffffffffff}),
+            "steps": ("INT", {"default": 4, "min": 1, "max": 10000}),
+            "cfg": ("FLOAT", {"default": 1., "min": 0., "max": 100., "step": 0.1}),
+            "sampler_name": (comfy.samplers.KSampler.SAMPLERS, {"default": "euler"}),
+            "scheduler": (comfy.samplers.KSampler.SCHEDULERS, {"default": "simple"}),
+            "denoise": ("FLOAT", {"default": 1., "min": 0., "max": 1., "step": 0.01}),
+        }}
+
+    RETURN_TYPES = ("MASK",)
+    RETURN_NAMES = ("check_masks",)
+    FUNCTION = "matte"
+    CATEGORY = "GiftHelperSuite/Video Matting"
+
+    def matte(self, images, model, clip, vae, prompt, seed, steps, cfg, sampler_name, scheduler, denoise):
+        import comfy.model_management
+        from nodes import VAEDecode, common_ksampler
+
+        try:
+            from comfy_extras.nodes_fibo2 import TextEncodeFibo2, trained_size
+        except ImportError as exc:
+            raise RuntimeError(
+                "Gift RMBG 3.0 requires ComfyUI with Fibo2 support (tested on 0.47.1). "
+                "Update ComfyUI and its dependencies, then select fibo2 in CLIPLoader."
+            ) from exc
+
+        height, width = images.shape[1:3]
+        work_w, work_h = trained_size(width / height)
+        masks = []
+        decoder = VAEDecode()
+        for frame in images.split(1):
+            comfy.model_management.throw_exception_if_processing_interrupted()
+            # Fit the complete frame to the inference grid to preserve border alignment.
+            image = F.interpolate(
+                frame[..., :3].movedim(-1, 1), size=(work_h, work_w),
+                mode="bicubic", align_corners=False, antialias=True,
+            ).clamp_(0, 1).movedim(1, -1)
+            positive, negative, latent = TextEncodeFibo2.execute(
+                clip, prompt, images={"image_1": image}, vae=vae, width=work_w, height=work_h
+            ).result
+            sampled, = common_ksampler(
+                model, seed, steps, cfg, sampler_name, scheduler,
+                positive, negative, latent, denoise=denoise,
+            )
+            decoded, = decoder.decode(vae, sampled)
+            restored = F.interpolate(
+                decoded[..., 0].unsqueeze(1), size=(height, width), mode="bilinear", align_corners=False,
+            )
+            masks.append(restored[:, 0].clamp_(0, 1).cpu())
+        return (torch.cat(masks),)
+
+
 class GiftAdaptiveMatting:
     @classmethod
     def IS_CHANGED(cls, **kwargs):
         # Invalidate Comfy's output cache after algorithm-only hot reloads.
-        return "anchor_blend_v2"
+        return "anchor_blend_v2_checkpoint_only"
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -176,7 +271,7 @@ class GiftAdaptiveMatting:
             auto_download=auto_download,
             cancelled=comfy.model_management.throw_exception_if_processing_interrupted,
         )
-        model = backend.get_matanyone2_model(str(checkpoint), comfy.model_management.get_torch_device())
+        model = load_matanyone2(backend, checkpoint, comfy.model_management.get_torch_device())
         model.cfg.max_internal_size = max_internal_size
         model.cfg.max_mem_frames = 5
         model.cfg.use_long_term = False
@@ -227,10 +322,12 @@ class GiftAdaptiveMatting:
 NODE_CLASS_MAPPINGS = {
     "GiftAutoShotSplit": GiftAutoShotSplit,
     "GiftMaskCheckFrames": GiftMaskCheckFrames,
+    "GiftRMBG3CheckFrames": GiftRMBG3CheckFrames,
     "GiftAdaptiveMatting": GiftAdaptiveMatting,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "GiftAutoShotSplit": "Gift Auto Shot Split | 自动切镜",
     "GiftMaskCheckFrames": "Gift Mask Check Frames | 遮罩检查帧",
+    "GiftRMBG3CheckFrames": "Gift RMBG 3.0 | 检查帧抠像",
     "GiftAdaptiveMatting": "Gift Adaptive Matting | 自适应视频抠像",
 }

@@ -1,25 +1,61 @@
 # 自动视频前景遮罩 / Automatic video matting
 
-三个正式节点位于 `GiftHelperSuite/Video Matting`：
+## 黑底礼物双通道抠像
+
+下载 [Gift_Black_Background_Dual_Matting.json](example_workflows/Gift_Black_Background_Dual_Matting.json) 并拖入 ComfyUI。默认素材为 640 × 640 的无声星环动画，共 60 帧。#1 可换成自己的黑底视频，#24 可换成直播间背景。
+
+### 安装
+
+1. 安装或更新 [GiftHelperSuite](README.md) 至 v0.7.0。原来单独装过 `GiftRMBG3CheckFrames` 的用户，请把旧插件文件夹移到 `custom_nodes` 外备份，避免同名节点相互覆盖。原工作流可直接复用。
+2. 使用带 `TextEncodeFibo2`、`trained_size` 和 CLIP 类型 `fibo2` 的 ComfyUI。实测核心版本为 `v0.47.1`。较旧的核心可能在 #12 校验时拒绝 `fibo2`，或在 #7 执行时提示需更新。
+3. 用 Manager 安装下表四个插件，或在 `ComfyUI/custom_nodes` 下分别克隆仓库。手动安装时，用运行 ComfyUI 的 Python 对每个插件执行 `python -m pip install -r 插件目录/requirements.txt`。确认 VideoHelperSuite 可以调用带 libx264 的 FFmpeg。
+
+| 依赖 | 用途 | 测试提交 |
+| --- | --- | --- |
+| [ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone) | #8 运行时加载 MatAnyone2，Manager 可能无法从工作流识别此依赖 | `87cbce38` |
+| [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | #1 和三个视频输出 | `775ae691` |
+| [KJNodes](https://github.com/kijai/ComfyUI-KJNodes) | #27 收缩遮罩，#30、#32 拼接对比 | `a3e7a0ed` |
+| [Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack) | #28 将各镜头的遮罩按序合批 | `8e17af95` |
+
+将以下三份权重放到对应目录，随后重启 ComfyUI 并刷新页面。若已有同名文件，先核对工作流内 `properties.models` 的 SHA-256。#4 也能读取 `models/unet`。模型以外的两个辅助权重见下方「缺失权重自动下载」。
+
+| 加载节点 | 下载文件 | 相对 ComfyUI 的目录 |
+| --- | --- | --- |
+| #4 UNETLoader | [rmbg3_int8_convrot.safetensors](https://huggingface.co/briaai/RMBG-3.0-Comfy/blob/63880aa074782b09e7ae17184960dfd6de70ab85/diffusion_models/rmbg3_int8_convrot.safetensors) | `models/diffusion_models/` |
+| #12 CLIPLoader，类型 `fibo2` | [qwen3vl_4b_int8_convrot.safetensors](https://huggingface.co/briaai/RMBG-3.0-Comfy/blob/63880aa074782b09e7ae17184960dfd6de70ab85/text_encoders/qwen3vl_4b_int8_convrot.safetensors) | `models/text_encoders/` |
+| #5 VAELoader | [flux2-vae.safetensors](https://huggingface.co/Comfy-Org/flux2-dev/blob/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors) | `models/vae/` |
+
+### 运行与验收
+
+- #7 在每个镜头的首尾和间隔检查帧上运行 RMBG 3.0。#8 传播并纠偏。套件在内存中为本次加载设置 `pretrained_resnet=False`，使用完整 MatAnyone2 权重初始化，无需修改第三方 YAML 或另下 ResNet。
+- #29 只处理主体 RGB，#14 写入收缩后的遮罩。#16 直接从原片以 Max RGB 提取光效。#18 将主体叠在光效上，输出直通 Alpha，#22 在打包时预乘。
+- #23 显示直播间效果，#25 输出 1440 × 1280 的左右打包视频，左侧为灰度 Alpha，右侧为预乘 RGB。#31 同屏显示直播间、原片和打包结果。默认预览保存在 `temp/GiftHelperSuite/BlackMatting/`，需要持久保存时打开相应输出节点的 `save_output`。
+- 三路均固定 **30 fps**，输入按原帧序读取。24 fps 素材会以 1.25 倍速度播放。检查星环暗部、卫星运动和外围星芒时，避开首尾各 5 帧的渐隐区间。
+- 如果提示找不到输入，请从 [assets](example_workflows/assets) 复制 `GiftHelperSuite_Black_Orbit_0071961a.mp4` 和 `GiftHelperSuite_Example_Background_213ee241.png` 到 `ComfyUI/input/`，再刷新文件列表。
+
+## 视频抠像节点
+
+四个节点均位于 `GiftHelperSuite/Video Matting`。
 
 | 节点 ID | 显示名 | 职责 |
 | --- | --- | --- |
 | `GiftAutoShotSplit` | Gift Auto Shot Split / 自动切镜 | TransNetV2 切镜及局部硬切点对齐，输出镜头列表 |
 | `GiftMaskCheckFrames` | Gift Mask Check Frames / 遮罩检查帧 | 每镜头间隔采样，始终包含首帧和尾帧 |
+| `GiftRMBG3CheckFrames` | Gift RMBG 3.0 / 检查帧抠像 | 逐帧推理，恢复原片分辨率和顺序 |
 | `GiftAdaptiveMatting` | Gift Adaptive Matting / 自适应视频抠像 | MatAnyone2 时序传播、稀疏分歧纠错和局部反向回补 |
 
 链路：视频 → 自动切镜 → 检查帧 → 自动抠图 → 自适应视频抠像 → MASK 列表转批次 → 原渐变合成。
 这次发布保留已运行的 V2 时序算法，不混入其他尚未统一验证的实验策略。
 改名不代表已消除闪烁、透明物体实心化或前景漏选。
 
-## 新环境安装
+## 原版自动视频抠像示例的依赖
 
-安装本包后，视频抠像还需要以下节点包及各自的 requirements：
+以下列表适用于 `Gift_Auto_Video_Matting.json`。黑底示例的 #7 已内置，使用上方的安装清单。
 
 - [FuouM/ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone)：需支持 `MatAnyone2`；已测试 2.1.4 / commit `87cbce38c03bb359471bd23704ebd1720e98a842`。
 - [1038lab/ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG)：提供 InSPyReNet / RMBG 等检查帧遮罩。
 - [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite)：示例的视频读取和导出。
-- [KJNodes](https://github.com/kijai/ComfyUI-KJNodes)：示例的 `MaskListToMaskBatch`。
+- [Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack) 提供 `MaskListToMaskBatch`。
 
 通过 ComfyUI Manager 或对应仓库安装；依赖请使用启动 ComfyUI 的同一个 Python。
 **不会在运行中自动 git clone 或 pip install，不会升级 torch/CUDA。**
@@ -58,11 +94,11 @@ HTTP(S) 代理遵循 Python/操作系统代理设置。网络不可达时，错�
 - `disagreement_threshold=0.025`：触发纠错阈值；调低会增加重新初始化，不保证画面更稳定。
 - `focus_ratio=0.6`：分歧判断只关注上方 60%，不是裁掉下方遮罩。
 - `n_warmup=10` / `max_internal_size=1024`：保留现有运行参数。
-- **换视频时同步设置 Video Combine 的 frame_rate**，输入 force_rate=0 保留源帧率。
+- 原版自动抠像示例按源视频帧率设置 Video Combine。黑底双通道示例固定为 30 fps。
 - 合成节点用 `Naked-Eye 3D` 预设：Top Fade 0.03、背景渐变 0.52；手调渐变时先选 `Custom`，否则预设会覆盖手动值。
 
 新工作流使用正式 ID，不注册重复的 Research 别名，也不卸载旧研究包。旧工作流可继续使用旧包。
-迁移旧 JSON 时保留节点 ID 和连线，只按上表替换这三个节点类型（并更新 `Node name for S&R`）。
+迁移旧 Research 工作流时，按[迁移表](README.md#兼容与迁移)替换对应的节点类型和 `Node name for S&R`，保留节点 ID 和连线。
 不要把其他 V3/Lucida 实验节点直接改成这些 ID，它们不是同一算法。
 
 ## 验证

@@ -16,6 +16,7 @@ EXAMPLE_DIR = ROOT / "example_workflows"
 WORKFLOW_FILES = {
     "postfx": EXAMPLE_DIR / "Gift_PostFX_Example.json",
     "chroma": EXAMPLE_DIR / "Gift_Chroma_Master_Example.json",
+    "black": EXAMPLE_DIR / "Gift_Black_Background_Dual_Matting.json",
 }
 ICON_WORKFLOW_FILE = EXAMPLE_DIR / "Gift_Icon_Auto_Restore_Production.json"
 
@@ -56,6 +57,7 @@ class ExampleWorkflowTests(unittest.TestCase):
         expected_video = {
             "postfx": "GiftHelperSuite_PostFX_Source_bebfe94a.mp4",
             "chroma": "GiftHelperSuite_Chroma_Source_92532474.mp4",
+            "black": "GiftHelperSuite_Black_Orbit_0071961a.mp4",
         }
         referenced_assets = set()
         for name, workflow in self.workflows.items():
@@ -84,6 +86,25 @@ class ExampleWorkflowTests(unittest.TestCase):
                     self.assertNotIn("videopreview", node["widgets_values_named"])
 
         self.assertEqual(referenced_assets, set(self.assets.EXAMPLE_ASSET_MANIFEST))
+
+    def test_black_workflow_composites_in_straight_alpha_at_30_fps(self):
+        graph = self.workflows["black"]
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        sources = {}
+        for link, src, slot, dst, target, _ in graph["links"]:
+            self.assertIn(link, nodes[src]["outputs"][slot]["links"])
+            port = nodes[dst]["inputs"][target]
+            self.assertEqual(port["link"], link)
+            sources[dst, port["name"]] = (src, slot)
+        self.assertEqual(nodes[7]["type"], "GiftRMBG3CheckFrames")
+        self.assertEqual(sources[8, "check_masks"], (7, 0))
+        self.assertEqual(sources[14, "image"], (29, 0))
+        self.assertEqual(sources[18, "foreground"], (14, 0))
+        self.assertEqual(sources[18, "background"], (16, 0))
+        self.assertEqual(nodes[18]["widgets_values"][-2:], ["straight_rgb_standard", "straight_alpha_standard"])
+        for node_id in (23, 25, 31):
+            self.assertEqual(nodes[node_id]["widgets_values"]["frame_rate"], 30)
+            self.assertFalse(nodes[node_id]["widgets_values"]["save_output"])
 
     def test_chroma_workflow_uses_current_node_ids(self):
         node_types = {node["type"] for node in self.workflows["chroma"]["nodes"]}

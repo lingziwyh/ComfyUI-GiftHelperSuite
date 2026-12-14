@@ -25,9 +25,11 @@ GiftHelperSuite's MIT license does not relicense the model or grant commercial u
 
 ## Example workflow dependencies
 
-Foreground masks come from
+The dual-matting example uses [BRIA RMBG 3.0 Comfy](https://huggingface.co/briaai/RMBG-3.0-Comfy) with the [FLUX.2 VAE](https://huggingface.co/Comfy-Org/flux2-dev) via native ComfyUI loaders. The weights are supplied separately under their respective terms. [KJNodes](https://github.com/kijai/ComfyUI-KJNodes) handles mask erosion and comparison layouts.
+
+The original automatic matting example obtains foreground masks from
 [ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG), which owns downloading
 the selected InSPyReNet/RMBG model. Its code is not copied here.
 Video I/O uses [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite).
-Mask list batching uses [KJNodes](https://github.com/kijai/ComfyUI-KJNodes).
+Mask list batching uses [Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack).
 Those projects and their selected models retain their respective licenses.

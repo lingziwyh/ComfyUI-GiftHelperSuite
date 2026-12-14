@@ -17,6 +17,10 @@ EXAMPLE_ASSET_DIR = Path(__file__).resolve().parent / "example_workflows" / "ass
 # dropdowns. Unique names keep the examples portable without colliding with a
 # user's own BG.png or AnimateDiff exports.
 EXAMPLE_ASSET_MANIFEST = {
+    "GiftHelperSuite_Black_Orbit_0071961a.mp4": {
+        "size": 396_134,
+        "sha256": "0071961a97bb492bc3f8a8922fb5170f4bba68f91c19a5f4e68868b8675f52a4",
+    },
     "GiftHelperSuite_PostFX_Source_bebfe94a.mp4": {
         "size": 12_360_569,
         "sha256": "bebfe94a156c096b70d0964ef3ca14df6aff61b7a0ea57aaf5b83622fde988a8",

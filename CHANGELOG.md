@@ -2,6 +2,13 @@
 
 版本号采用 `MAJOR.MINOR.PATCH`。以下 v0.1–v0.5 保留原 README 的历史记录；不为过去的提交补造发布日期。
 
+## v0.7.0 — 2026-12-14
+
+- 内置 `GiftRMBG3CheckFrames`，兼容独立版的节点 ID、输入顺序和遮罩输出。旧版用户请先停用独立副本。
+- `GiftAdaptiveMatting` 从已校验的 MatAnyone2 完整权重初始化，运行时关闭额外的 ResNet 预训练下载，第三方 YAML 无需改动。
+- 新增[黑底礼物双通道抠像](example_workflows/Gift_Black_Background_Dual_Matting.json)、无声星环测试片和[模型安装说明](README_VIDEO_MATTING.md)。三路输出固定为 30 fps。
+- 修正示例的 `MaskListToMaskBatch` 依赖说明，该节点来自 Impact Pack。
+
 ## v0.6.1 — 2026-09-17
 
 聚焦 `FastBottomFitOverlay` 的生产操作体验与合成能力。

@@ -1,4 +1,4 @@
-__version__ = "0.6.1"
+__version__ = "0.7.0"
 WEB_DIRECTORY = "./web"
 
 from .fast_bottom_fit_overlay import (

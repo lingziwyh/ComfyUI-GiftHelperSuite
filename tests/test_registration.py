@@ -36,6 +36,7 @@ class RegistrationTests(unittest.TestCase):
         expected = {
             "GiftAutoShotSplit",
             "GiftMaskCheckFrames",
+            "GiftRMBG3CheckFrames",
             "GiftAdaptiveMatting",
             "GiftChromaMaster",
             "GiftChromaMasterKeyer",

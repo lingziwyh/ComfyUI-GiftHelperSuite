@@ -2,6 +2,7 @@ import importlib
 import json
 from pathlib import Path
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -19,7 +20,7 @@ video = importlib.import_module(PACKAGE + ".gift_video_matting")
 class MattingNodeTests(unittest.TestCase):
     def test_names_and_no_research_registrations(self):
         self.assertEqual(set(video.NODE_CLASS_MAPPINGS),
-                         {"GiftAutoShotSplit", "GiftMaskCheckFrames", "GiftAdaptiveMatting"})
+                         {"GiftAutoShotSplit", "GiftMaskCheckFrames", "GiftRMBG3CheckFrames", "GiftAdaptiveMatting"})
         self.assertEqual(set(video.NODE_CLASS_MAPPINGS), set(video.NODE_DISPLAY_NAME_MAPPINGS))
 
     def test_sparse_indices_include_last_without_duplicates(self):
@@ -62,6 +63,31 @@ class MattingNodeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "FuouM/ComfyUI-MatAnyone"):
                 video.matanyone_backend()
 
+    def test_stock_matanyone_config_uses_only_checkpoint_and_is_not_edited(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "src/matanyone2/config"
+            (config / "model").mkdir(parents=True)
+            base = config / "model/base.yaml"
+            base.write_text("key_dim: 64\nref: ${model.key_dim}\n", encoding="utf-8")
+            (config / "eval_matanyone_config.yaml").write_text(
+                "defaults: []\nhydra: {dir: '${missing}'}\nmax_mem_frames: 5\n", encoding="utf-8")
+            checkpoint = root / "matanyone2.pth"
+            torch.save({"weight": torch.ones(1)}, checkpoint)
+            backend = types.SimpleNamespace(__file__=str(root / "mat_anyone2.py"), __package__="stock")
+            module = types.ModuleType("stock.src.matanyone2.model.matanyone2")
+            module.MatAnyone2 = mock.Mock()
+            with mock.patch.object(video, "importlib") as imports:
+                imports.import_module.return_value = module
+                model = video.load_matanyone2(backend, checkpoint, "cpu")
+            imports.import_module.assert_called_once_with(".src.matanyone2.model.matanyone2", "stock")
+            cfg = module.MatAnyone2.call_args.args[0]
+            self.assertIs(cfg.model.pretrained_resnet, False)
+            self.assertEqual(cfg.model.ref, 64)
+            self.assertEqual(cfg.max_mem_frames, 5)
+            self.assertEqual(model.load_weights.call_args.args[0]["weight"].item(), 1)
+            self.assertNotIn("pretrained_resnet", base.read_text(encoding="utf-8"))
+
     def test_download_switch_is_optional_and_defaults_on(self):
         for cls in [video.GiftAutoShotSplit, video.GiftAdaptiveMatting]:
             schema = cls.INPUT_TYPES()
@@ -80,7 +106,8 @@ class MattingNodeTests(unittest.TestCase):
             self.assertEqual(nodes[target]["inputs"][input_slot]["link"], link_id)
             self.assertEqual(nodes[source]["outputs"][slot]["type"], kind)
             self.assertEqual(nodes[target]["inputs"][input_slot]["type"], kind)
-        self.assertTrue(set(video.NODE_CLASS_MAPPINGS).issubset({n["type"] for n in nodes.values()}))
+        required = {"GiftAutoShotSplit", "GiftMaskCheckFrames", "GiftAdaptiveMatting"}
+        self.assertTrue(required.issubset({n["type"] for n in nodes.values()}))
         for node in nodes.values():
             if node["type"] == "VHS_LoadVideo":
                 self.assertTrue((ROOT / "example_workflows/assets" / node["widgets_values"]["video"]).is_file())
