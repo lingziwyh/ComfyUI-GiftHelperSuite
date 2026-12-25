@@ -1,32 +1,10 @@
 from __future__ import annotations
 
-import importlib.util
-import os
-import pathlib
-import sys
 import unittest
-from unittest import mock
 
 import torch
 
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-PACKAGE_NAME = "gift_helper_suite_icon_test"
-
-
-def load_suite():
-    if PACKAGE_NAME in sys.modules:
-        return sys.modules[PACKAGE_NAME]
-    spec = importlib.util.spec_from_file_location(
-        PACKAGE_NAME,
-        ROOT / "__init__.py",
-        submodule_search_locations=[str(ROOT)],
-    )
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[PACKAGE_NAME] = module
-    with mock.patch.dict(os.environ, {"GIFT_HELPER_SKIP_EXAMPLE_ASSETS": "1"}):
-        spec.loader.exec_module(module)
-    return module
+from tests.test_registration import load_suite
 
 
 class GiftIconAutoRestoreTests(unittest.TestCase):

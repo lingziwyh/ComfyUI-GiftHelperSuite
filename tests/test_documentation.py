@@ -33,6 +33,7 @@ class DocumentationTests(unittest.TestCase):
 
     def test_local_documentation_links_exist(self):
         documents = sorted(ROOT.glob("README*.md")) + [
+            ROOT / "docs" / "INSTALL_080.md",
             ROOT / "CHANGELOG.md",
             ROOT / "THIRD_PARTY_NOTICES.md",
             ROOT / "example_workflows" / "README.md",

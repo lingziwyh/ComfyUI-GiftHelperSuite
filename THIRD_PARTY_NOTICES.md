@@ -11,11 +11,23 @@ The PyTorch checkpoint is hosted by
 [MiaoshouAI](https://huggingface.co/MiaoshouAI/transnetv2-pytorch-weights), pinned
 to revision `a97542e4eb22e3af904ac13b10cf06da507e2ff1` and verified by SHA-256.
 
-## MatAnyone2 (external dependency)
+## BEN3
+
+The inference architecture in `vendor/ben3` is adapted from
+[Prama LLC BEN3](https://github.com/PramaLLC/BEN3/tree/4187bdda0c63b1d294a1d695f226b1ef683c4c8f).
+See the [MIT notice](vendor/ben3/LICENSE). The [checkpoint](https://huggingface.co/PramaLLC/BEN3)
+is downloaded separately.
+
+## MatAnyone2 (external runtime)
 
 The adapter uses [FuouM/ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone),
 tested at `87cbce38c03bb359471bd23704ebd1720e98a842` (2.1.4).
 Neither its implementation nor model weights are redistributed here.
+With no MatAnyone2 node installed, a request for propagation can fetch the
+[fixed source archive](https://github.com/FuouM/ComfyUI-MatAnyone/tree/87cbce38c03bb359471bd23704ebd1720e98a842).
+The suite verifies the pinned SHA-256 before loading inference code and configuration
+in a temporary namespace. It does not execute the plugin entry point.
+See [offline installation and upstream terms](docs/INSTALL_080.md).
 Missing weights are downloaded from the
 [official MatAnyone2 v1.0.0 release](https://github.com/pq-yang/MatAnyone2/releases/tag/v1.0.0).
 The checkpoint hash is pinned in `matting_models.py`.

@@ -1,6 +1,15 @@
 import torch
 import torch.nn.functional as F
 
+try:
+    from comfy.model_management import get_torch_device, throw_exception_if_processing_interrupted
+    from comfy.utils import ProgressBar
+except ModuleNotFoundError as exc:
+    # Standalone tensor callers can also run on the input device.
+    if exc.name != "comfy":
+        raise
+    get_torch_device = throw_exception_if_processing_interrupted = ProgressBar = None
+
 
 class FastBottomFitOverlay:
     """
@@ -176,6 +185,16 @@ class FastBottomFitOverlay:
                         "tooltip": "中心缩放比例：以贴底后视频区域的中心缩放；1 为原大小，0 为完全消失。输出画布尺寸不变。",
                     },
                 ),
+                "chunk_size": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "max": 16,
+                        "step": 1,
+                        "tooltip": "每批处理的帧数。0 沿用原整批合成，1–16 使用 ComfyUI 计算设备分批合成并将结果写回 CPU。建议从 2 开始。",
+                    },
+                ),
             },
         }
 
@@ -189,10 +208,10 @@ class FastBottomFitOverlay:
             raise ValueError(f"Expected IMAGE tensor with shape [B,H,W,C], got {tuple(image.shape)}")
         return image
 
-    def _ensure_mask(self, mask: torch.Tensor, batch: int, height: int, width: int, device, dtype) -> torch.Tensor:
+    @staticmethod
+    def _mask_batch(mask, batch):
         if mask is None:
-            return torch.ones((batch, 1, height, width), device=device, dtype=dtype)
-
+            return None
         if mask.dim() == 2:
             mask = mask.unsqueeze(0)
         elif mask.dim() != 3:
@@ -206,6 +225,13 @@ class FastBottomFitOverlay:
                 f"Use mask batch 1 or the same batch size as the images."
             )
 
+        return mask
+
+    def _ensure_mask(self, mask: torch.Tensor, batch: int, height: int, width: int, device, dtype) -> torch.Tensor:
+        if mask is None:
+            return torch.ones((batch, 1, height, width), device=device, dtype=dtype)
+
+        mask = self._mask_batch(mask, batch)
         mask = mask.unsqueeze(1).to(device=device, dtype=dtype)
         if mask.shape[-2:] != (height, width):
             mask = F.interpolate(mask, size=(height, width), mode="bilinear", align_corners=False)
@@ -554,6 +580,7 @@ class FastBottomFitOverlay:
         preset="Custom",
         background_fade_ratio=0.0,
         fade_frames=0,
+        chunk_size=0,
     ):
         if preset not in self.PRESET_OPTIONS:
             raise ValueError(f"Unknown preset: {preset!r}. Expected one of {self.PRESET_OPTIONS}.")
@@ -581,14 +608,62 @@ class FastBottomFitOverlay:
         else:
             bg, fg, restored_fg, batch = self._broadcast_foreground(bg, fg, restored_fg)
 
-        device = bg.device
-        dtype = bg.dtype
-        temporal_fade = self._make_temporal_fade_envelope(
-            batch,
-            device,
-            dtype,
-            fade_frames,
+        settings = dict(
+            opacity=opacity, clip_if_too_tall=clip_if_too_tall,
+            fade_mode=fade_mode, top_fade_ratio=top_fade_ratio,
+            enable_packed_output=enable_packed_output, packed_size_mode=packed_size_mode,
+            rounded_rect_fade_ratio=rounded_rect_fade_ratio, rounded_corner_radius=rounded_corner_radius,
+            center_scale=center_scale, background_fade_ratio=background_fade_ratio,
+            hybrid_mode=hybrid_mode,
         )
+        if chunk_size == 0 or batch == 0:
+            fade = self._make_temporal_fade_envelope(batch, bg.device, bg.dtype, fade_frames)
+            return self._composite_frames(bg, fg, restored_fg, layer_mask, foreground_mask, fade, **settings)
+        if not isinstance(chunk_size, int) or not 1 <= chunk_size <= 16:
+            raise ValueError("chunk_size must be an integer between 0 and 16.")
+
+        # Validate against the whole clip. A bad batch must not pass by
+        # broadcasting a single leftover mask in the last window.
+        layer_mask = self._mask_batch(layer_mask, batch)
+        foreground_mask = self._mask_batch(foreground_mask, batch) if restored_fg is not None else None
+        device = get_torch_device() if get_torch_device is not None else bg.device
+        fade = self._make_temporal_fade_envelope(batch, device, bg.dtype, fade_frames)
+        progress = ProgressBar(batch) if ProgressBar is not None else None
+        # Transfer a repeated still once. Do not materialize an expanded
+        # full-resolution background on the accelerator.
+        if bg.stride(0) == 0:
+            bg = bg[:1].to(device).expand(batch, -1, -1, -1)
+        outputs = None
+        for start in range(0, batch, chunk_size):
+            if throw_exception_if_processing_interrupted is not None:
+                throw_exception_if_processing_interrupted()
+            window = slice(start, min(start + chunk_size, batch))
+            layer = fg[window].to(device)
+            foreground = None
+            if restored_fg is not None:
+                foreground = layer if restored_fg is fg else restored_fg[window].to(device)
+            result = self._composite_frames(
+                bg[window].to(device), layer, foreground,
+                layer_mask[window] if layer_mask is not None else None,
+                foreground_mask[window] if foreground_mask is not None else None,
+                fade[window], **settings,
+            )
+            if outputs is None:
+                outputs = tuple(t.new_empty((batch, *t.shape[1:]), device="cpu") for t in result)
+            for dest, source in zip(outputs, result):
+                dest[window].copy_(source)
+            if progress is not None:
+                progress.update(window.stop - start)
+            del source, result, layer, foreground
+        return outputs
+
+    def _composite_frames(
+        self, bg, fg, restored_fg, layer_mask, foreground_mask, temporal_fade, *,
+        opacity, clip_if_too_tall, fade_mode, top_fade_ratio, enable_packed_output,
+        packed_size_mode, rounded_rect_fade_ratio, rounded_corner_radius, center_scale,
+        background_fade_ratio, hybrid_mode,
+    ):
+        batch, device, dtype = bg.shape[0], bg.device, bg.dtype
 
         bg_h, bg_w = bg.shape[1], bg.shape[2]
         fg_h, fg_w = fg.shape[1], fg.shape[2]

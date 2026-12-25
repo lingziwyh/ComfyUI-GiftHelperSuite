@@ -2,6 +2,14 @@
 
 版本号采用 `MAJOR.MINOR.PATCH`。以下 v0.1–v0.5 保留原 README 的历史记录；不为过去的提交补造发布日期。
 
+## v0.8.0 — 2026-12-25
+
+- 提供 [黑底 BEN3](example_workflows/Gift_Black_BEN3.json) 与 [中价 3D 智能纠偏](example_workflows/Gift_Mid3D_Hybrid.json) 示例。两图只使用 ComfyUI 核心及套件节点，保留 30 fps 输出和旧版模板。
+- 合入 BEN3 批量遮罩、黑底光效合成、对照布局、风险筛选、按需 RMBG 3.0 纠偏和 V2 自适应时序抠像。补齐内置模型加载、分镜遮罩合并和切镜修复。
+- 新增可拖入视频的批量读取、并行 H.264 写入及结果预览。FastBottomFitOverlay 末尾可选 chunk_size 默认为 0，沿用旧行为。保留 GiftMid3DFast 接口、原参数顺序和旧预设。
+- 缺失资源在首次使用时按需下载，支持固定 SHA-256 校验和离线准备。升级前请查看[独立插件迁移和模型说明](docs/INSTALL_080.md)。
+- 用仅安装本套件的 ComfyUI 0.49.3 实跑黑底 60 帧和中价 124 帧，输出 30 fps。对照同素材、同参数的外部插件方案，七路视频解码后逐帧像素一致。该结果仅覆盖随附素材及验证环境。
+
 ## v0.7.0 — 2026-12-14
 
 - 内置 `GiftRMBG3CheckFrames`，兼容独立版的节点 ID、输入顺序和遮罩输出。旧版用户请先停用独立副本。

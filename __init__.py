@@ -1,4 +1,4 @@
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 WEB_DIRECTORY = "./web"
 
 from .fast_bottom_fit_overlay import (
@@ -70,6 +70,44 @@ NODE_DISPLAY_NAME_MAPPINGS = _merge_mappings(
     CHROMA_NODE_DISPLAY_NAME_MAPPINGS,
     ICON_NODE_DISPLAY_NAME_MAPPINGS,
 )
+
+# Keep the v0.7 nodes available on legacy ComfyUI and installations without OpenCV.
+def _register_video_nodes():
+    import logging
+    try:
+        from comfy_api.latest import io, ui
+    except ImportError:
+        logging.warning("GiftHelperSuite: update ComfyUI to enable V3 video nodes.")
+        return
+    from . import batch_video_nodes, ben3_batch, black_composite, model_loaders
+    from .ben3_loader import GiftLoadBEN3
+    from .mid3d_compat import GiftMid3DFast
+
+    groups = [batch_video_nodes, ben3_batch, black_composite, model_loaders]
+    extra_nodes = {"GiftMid3DFast": GiftMid3DFast, "GiftLoadBEN3": GiftLoadBEN3}
+    extra_names = {"GiftMid3DFast": "中价 3D｜分批合成与前景保护"}
+    extra_names["GiftLoadBEN3"] = "Gift Load BEN3 | 加载 BEN3"
+    try:
+        import cv2
+    except (ImportError, OSError):
+        logging.warning("GiftHelperSuite: install opencv-python for video decoding and temporal matting.")
+    else:
+        from . import adaptive_matting_v2, hybrid_checks
+        from .adaptive_matting_v2.sweep import GiftSweepTransition
+        groups.extend([adaptive_matting_v2, hybrid_checks])
+        extra_nodes["GiftSweepTransition"] = GiftSweepTransition
+        extra_names["GiftSweepTransition"] = "礼物视频｜切镜遮挡修复"
+
+    NODE_CLASS_MAPPINGS.update(_merge_mappings(
+        "node", NODE_CLASS_MAPPINGS, extra_nodes, *(group.NODE_CLASS_MAPPINGS for group in groups)
+    ))
+    NODE_DISPLAY_NAME_MAPPINGS.update(_merge_mappings(
+        "display-name", NODE_DISPLAY_NAME_MAPPINGS, extra_names,
+        *(group.NODE_DISPLAY_NAME_MAPPINGS for group in groups)
+    ))
+
+
+_register_video_nodes()
 
 if set(NODE_CLASS_MAPPINGS) != set(NODE_DISPLAY_NAME_MAPPINGS):
     missing_names = set(NODE_CLASS_MAPPINGS).difference(NODE_DISPLAY_NAME_MAPPINGS)

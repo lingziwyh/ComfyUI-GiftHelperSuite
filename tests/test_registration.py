@@ -4,6 +4,7 @@ import importlib.util
 import os
 import pathlib
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -22,8 +23,29 @@ def load_suite():
     )
     module = importlib.util.module_from_spec(spec)
     sys.modules[PACKAGE_NAME] = module
-    with mock.patch.dict(os.environ, {"GIFT_HELPER_SKIP_EXAMPLE_ASSETS": "1"}):
-        spec.loader.exec_module(module)
+    # Standalone registration tests only need a V3 base class. Use real APIs in ComfyUI.
+    stubs = {}
+    if importlib.util.find_spec("comfy_api") is None:
+        stubs = {
+            "folder_paths": types.SimpleNamespace(),
+            "comfy.cli_args": types.SimpleNamespace(args=None),
+            "comfy.model_management": types.SimpleNamespace(throw_exception_if_processing_interrupted=None, get_torch_device=None),
+            "comfy.utils": types.SimpleNamespace(ProgressBar=None, common_upscale=None),
+            "comfy_api.latest": types.SimpleNamespace(io=types.SimpleNamespace(ComfyNode=object), ui=None),
+        }
+        stubs = {key: value for key, value in stubs.items() if key not in sys.modules}
+    if stubs and "comfy" not in sys.modules:
+        stubs["comfy"] = types.SimpleNamespace(
+            model_management=stubs.get("comfy.model_management"),
+            utils=stubs.get("comfy.utils"),
+        )
+    sys.modules.update(stubs)
+    try:
+        with mock.patch.dict(os.environ, {"GIFT_HELPER_SKIP_EXAMPLE_ASSETS": "1"}):
+            spec.loader.exec_module(module)
+    finally:
+        for key in stubs:
+            sys.modules.pop(key, None)
     return module
 
 
@@ -34,6 +56,21 @@ class RegistrationTests(unittest.TestCase):
 
     def test_new_nodes_are_registered_with_complete_display_names(self):
         expected = {
+            "FastBottomFitOverlay",
+            "GiftAdaptiveMattingV2",
+            "GiftBEN3Batch",
+            "GiftReviewLayout",
+            "GiftBlackComposite",
+            "GiftCheckRisk",
+            "GiftHybridChecks",
+            "GiftSweepTransition",
+            "GiftMergeShotMasks",
+            "GiftLoadBEN3",
+            "GiftRMBG3Models",
+            "GiftMid3DFast",
+            "GiftBatchVideoLoad",
+            "GiftBatchVideoSave",
+            "GiftBatchVideoView",
             "GiftAutoShotSplit",
             "GiftMaskCheckFrames",
             "GiftRMBG3CheckFrames",

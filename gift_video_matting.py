@@ -11,10 +11,14 @@ from .matting_models import ensure_model
 from .vendor.transnetv2 import TransNetV2
 
 
-def matanyone_backend():
+def matanyone_backend(models_dir=None, auto_download=True):
     import nodes
 
     node = nodes.NODE_CLASS_MAPPINGS.get("MatAnyone2")
+    if node is None and models_dir is not None:
+        from .matanyone_runtime import runtime
+        from comfy.model_management import throw_exception_if_processing_interrupted
+        return runtime(models_dir, auto_download, throw_exception_if_processing_interrupted)
     if node is None:
         raise RuntimeError(
             "Gift Adaptive Matting requires FuouM/ComfyUI-MatAnyone with MatAnyone2 support. "
@@ -39,7 +43,7 @@ def load_matanyone2(backend, checkpoint, device):
         cfg = OmegaConf.load(config / "eval_matanyone_config.yaml")
     except (ModuleNotFoundError, FileNotFoundError) as exc:
         raise RuntimeError(
-            "Check FuouM/ComfyUI-MatAnyone and its dependencies (tested with 87cbce38). "
+            "Check the MatAnyone2 runtime and Python dependencies (tested with 87cbce38). "
             f"Missing MatAnyone2 component: {exc}"
         ) from exc
 
@@ -264,7 +268,7 @@ class GiftAdaptiveMatting:
             raise ValueError("check_indices must start at 0 and contain increasing frame indices within this shot")
         if len(indices) != len(check_masks) or tuple(check_masks.shape[1:]) != tuple(images.shape[1:3]):
             raise ValueError("One full-resolution check mask is required for each check index")
-        backend = matanyone_backend()
+        backend = matanyone_backend(Path(folder_paths.models_dir), auto_download)
         legacy = Path(backend.__file__).parent / "checkpoint" / "matanyone2.pth"
         checkpoint = ensure_model(
             "matanyone2", Path(folder_paths.models_dir), extra_paths=(legacy,),

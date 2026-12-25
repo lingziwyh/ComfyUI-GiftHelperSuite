@@ -1,0 +1,1420 @@
+{
+  "id": "883d6c9d-29dc-520b-887e-e3e528ecbee5",
+  "revision": 0,
+  "last_node_id": 32,
+  "last_link_id": 80,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "GiftBatchVideoLoad",
+      "title": "黑底原片｜拖入视频或选择内置样片",
+      "pos": [
+        40,
+        90
+      ],
+      "size": [
+        546,
+        850
+      ],
+      "flags": {},
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "file",
+          "link": null,
+          "type": "COMBO",
+          "widget": {
+            "name": "file"
+          }
+        },
+        {
+          "name": "batch_size",
+          "link": null,
+          "type": "INT",
+          "widget": {
+            "name": "batch_size"
+          }
+        },
+        {
+          "name": "frame_load_cap",
+          "link": null,
+          "type": "INT",
+          "widget": {
+            "name": "frame_load_cap"
+          }
+        },
+        {
+          "name": "skip_first_frames",
+          "link": null,
+          "type": "INT",
+          "widget": {
+            "name": "skip_first_frames"
+          }
+        },
+        {
+          "name": "select_every_nth",
+          "link": null,
+          "type": "INT",
+          "widget": {
+            "name": "select_every_nth"
+          }
+        },
+        {
+          "name": "align_to_8",
+          "link": null,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "align_to_8"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "frames",
+          "type": "IMAGE",
+          "links": [
+            57,
+            66,
+            68,
+            74
+          ]
+        },
+        {
+          "name": "frame_count",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "source_fps",
+          "type": "FLOAT",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "GiftBatchVideoLoad",
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "widgets_values": [
+        "GiftHelperSuite_Black_Orbit_0071961a.mp4",
+        8,
+        0,
+        0,
+        1,
+        true
+      ],
+      "widgets_values_named": {
+        "file": "GiftHelperSuite_Black_Orbit_0071961a.mp4",
+        "batch_size": 8,
+        "frame_load_cap": 0,
+        "skip_first_frames": 0,
+        "select_every_nth": 1,
+        "align_to_8": true
+      },
+      "order": 0
+    },
+    {
+      "id": 4,
+      "type": "GiftLoadBEN3",
+      "title": "BEN3｜加载主体分割模型",
+      "flags": {},
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "GiftLoadBEN3",
+        "models": [
+          {
+            "name": "ben3.pth",
+            "directory": "BEN",
+            "url": "https://huggingface.co/PramaLLC/BEN3/resolve/65375e59851e9ce58ca5033bfa44f4ff75aa00d5/ben3.pth",
+            "hash_type": "SHA256",
+            "hash": "9cdac727cb8df75158fc996af8c311b5f61590e638710b6b8af3c6eee4f90e97"
+          }
+        ],
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "size": [
+        325,
+        112
+      ],
+      "inputs": [
+        {
+          "name": "model",
+          "type": "COMBO",
+          "link": null,
+          "widget": {
+            "name": "model"
+          }
+        },
+        {
+          "name": "device",
+          "type": "COMBO",
+          "link": null,
+          "widget": {
+            "name": "device"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "ben_model",
+          "type": "BEN_MODEL",
+          "links": [
+            65
+          ]
+        }
+      ],
+      "widgets_values": [
+        "ben3.pth",
+        "cuda"
+      ],
+      "widgets_values_named": {
+        "model": "ben3.pth",
+        "device": "cuda"
+      },
+      "pos": [
+        650,
+        90
+      ],
+      "order": 1
+    },
+    {
+      "id": 7,
+      "type": "GiftBEN3Batch",
+      "title": "BEN3｜批量主体遮罩",
+      "flags": {},
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "GiftBEN3Batch",
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "size": [
+        325,
+        148
+      ],
+      "inputs": [
+        {
+          "name": "ben_model",
+          "type": "BEN_MODEL",
+          "link": 65
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 66
+        },
+        {
+          "name": "batch_size",
+          "type": "INT",
+          "link": null,
+          "widget": {
+            "name": "batch_size"
+          }
+        },
+        {
+          "name": "fp16",
+          "type": "BOOLEAN",
+          "link": null,
+          "widget": {
+            "name": "fp16"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": [
+            67
+          ]
+        }
+      ],
+      "widgets_values": [
+        4,
+        true
+      ],
+      "widgets_values_named": {
+        "batch_size": 4,
+        "fp16": true
+      },
+      "pos": [
+        650,
+        292
+      ],
+      "order": 3
+    },
+    {
+      "id": 27,
+      "type": "GrowMask",
+      "pos": [
+        650,
+        540
+      ],
+      "size": [
+        325,
+        138
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "GrowMask",
+        "cnr_id": "comfy-core"
+      },
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 67
+        },
+        {
+          "name": "expand",
+          "type": "INT",
+          "widget": {
+            "name": "expand"
+          },
+          "link": null
+        },
+        {
+          "name": "tapered_corners",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "tapered_corners"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            70
+          ]
+        }
+      ],
+      "widgets_values": [
+        -3,
+        false
+      ],
+      "widgets_values_named": {
+        "expand": -3,
+        "tapered_corners": false
+      },
+      "title": "遮罩收边｜向内 3 像素"
+    },
+    {
+      "id": 29,
+      "type": "FastGiftPostFX",
+      "pos": [
+        1065,
+        90
+      ],
+      "size": [
+        320,
+        560
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "FastGiftPostFX",
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 57
+        },
+        {
+          "name": "enable_bloom",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "enable_bloom"
+          },
+          "link": null
+        },
+        {
+          "name": "bloom_threshold",
+          "type": "FLOAT",
+          "widget": {
+            "name": "bloom_threshold"
+          },
+          "link": null
+        },
+        {
+          "name": "bloom_intensity",
+          "type": "FLOAT",
+          "widget": {
+            "name": "bloom_intensity"
+          },
+          "link": null
+        },
+        {
+          "name": "bloom_radius",
+          "type": "INT",
+          "widget": {
+            "name": "bloom_radius"
+          },
+          "link": null
+        },
+        {
+          "name": "bloom_downsample",
+          "type": "INT",
+          "widget": {
+            "name": "bloom_downsample"
+          },
+          "link": null
+        },
+        {
+          "name": "enable_ca",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "enable_ca"
+          },
+          "link": null
+        },
+        {
+          "name": "ca_amount",
+          "type": "FLOAT",
+          "widget": {
+            "name": "ca_amount"
+          },
+          "link": null
+        },
+        {
+          "name": "ca_angle_deg",
+          "type": "FLOAT",
+          "widget": {
+            "name": "ca_angle_deg"
+          },
+          "link": null
+        },
+        {
+          "name": "ca_highlight_only",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "ca_highlight_only"
+          },
+          "link": null
+        },
+        {
+          "name": "enable_sharpen",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "enable_sharpen"
+          },
+          "link": null
+        },
+        {
+          "name": "sharpen_amount",
+          "type": "FLOAT",
+          "widget": {
+            "name": "sharpen_amount"
+          },
+          "link": null
+        },
+        {
+          "name": "sharpen_radius",
+          "type": "INT",
+          "widget": {
+            "name": "sharpen_radius"
+          },
+          "link": null
+        },
+        {
+          "name": "natural_saturation",
+          "type": "FLOAT",
+          "widget": {
+            "name": "natural_saturation"
+          },
+          "link": null
+        },
+        {
+          "name": "saturation",
+          "type": "FLOAT",
+          "widget": {
+            "name": "saturation"
+          },
+          "link": null
+        },
+        {
+          "name": "contrast",
+          "type": "FLOAT",
+          "widget": {
+            "name": "contrast"
+          },
+          "link": null
+        },
+        {
+          "name": "brightness",
+          "type": "FLOAT",
+          "widget": {
+            "name": "brightness"
+          },
+          "link": null
+        },
+        {
+          "name": "performance_mode",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "performance_mode"
+          },
+          "link": null
+        },
+        {
+          "name": "gpu_chunk_size",
+          "shape": 7,
+          "type": "INT",
+          "widget": {
+            "name": "gpu_chunk_size"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            69
+          ]
+        }
+      ],
+      "title": "主体 RGB｜轻微辉光与锐化",
+      "widgets_values": [
+        true,
+        0.8,
+        0.06,
+        32,
+        4,
+        true,
+        2.5,
+        4,
+        false,
+        true,
+        0.1,
+        1,
+        0.1,
+        1.05,
+        1.05,
+        0,
+        "auto",
+        4
+      ],
+      "widgets_values_named": {
+        "enable_bloom": true,
+        "bloom_threshold": 0.8,
+        "bloom_intensity": 0.06,
+        "bloom_radius": 32,
+        "bloom_downsample": 4,
+        "enable_ca": true,
+        "ca_amount": 2.5,
+        "ca_angle_deg": 4,
+        "ca_highlight_only": false,
+        "enable_sharpen": true,
+        "sharpen_amount": 0.1,
+        "sharpen_radius": 1,
+        "natural_saturation": 0.1,
+        "saturation": 1.05,
+        "contrast": 1.05,
+        "brightness": 0,
+        "performance_mode": "auto",
+        "gpu_chunk_size": 4
+      }
+    },
+    {
+      "id": 18,
+      "type": "GiftBlackComposite",
+      "title": "黑底光效与主体合成",
+      "pos": [
+        1430,
+        90
+      ],
+      "size": [
+        354,
+        358
+      ],
+      "mode": 0,
+      "flags": {},
+      "properties": {
+        "Node name for S&R": "GiftBlackComposite",
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "inputs": [
+        {
+          "name": "original",
+          "type": "IMAGE",
+          "link": 68
+        },
+        {
+          "name": "graded",
+          "type": "IMAGE",
+          "link": 69
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 70
+        },
+        {
+          "name": "chunk_size",
+          "type": "INT",
+          "link": null,
+          "widget": {
+            "name": "chunk_size"
+          }
+        },
+        {
+          "name": "black_point",
+          "type": "FLOAT",
+          "link": null,
+          "widget": {
+            "name": "black_point"
+          }
+        },
+        {
+          "name": "white_point",
+          "type": "FLOAT",
+          "link": null,
+          "widget": {
+            "name": "white_point"
+          }
+        },
+        {
+          "name": "alpha_gamma",
+          "type": "FLOAT",
+          "link": null,
+          "widget": {
+            "name": "alpha_gamma"
+          }
+        },
+        {
+          "name": "alpha_gain",
+          "type": "FLOAT",
+          "link": null,
+          "widget": {
+            "name": "alpha_gain"
+          }
+        },
+        {
+          "name": "despill_black",
+          "type": "BOOLEAN",
+          "link": null,
+          "widget": {
+            "name": "despill_black"
+          }
+        },
+        {
+          "name": "foreground_opacity",
+          "type": "FLOAT",
+          "link": null,
+          "widget": {
+            "name": "foreground_opacity"
+          }
+        },
+        {
+          "name": "background_opacity",
+          "type": "FLOAT",
+          "link": null,
+          "widget": {
+            "name": "background_opacity"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "rgb",
+          "type": "IMAGE",
+          "links": [
+            71
+          ]
+        },
+        {
+          "name": "alpha",
+          "type": "MASK",
+          "links": [
+            72
+          ]
+        }
+      ],
+      "widgets_values_named": {
+        "chunk_size": 4,
+        "black_point": 0.0,
+        "white_point": 1.0,
+        "alpha_gamma": 1.0,
+        "alpha_gain": 1.0,
+        "despill_black": false,
+        "foreground_opacity": 1.0,
+        "background_opacity": 1.0
+      },
+      "widgets_values": [
+        4,
+        0.0,
+        1.0,
+        1.0,
+        1.0,
+        false,
+        1.0,
+        1.0
+      ],
+      "order": 6
+    },
+    {
+      "id": 24,
+      "type": "LoadImage",
+      "pos": [
+        1440,
+        565
+      ],
+      "size": [
+        344,
+        580
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoadImage",
+        "cnr_id": "comfy-core"
+      },
+      "inputs": [
+        {
+          "name": "image",
+          "type": "COMBO",
+          "widget": {
+            "name": "image"
+          },
+          "link": null
+        },
+        {
+          "name": "upload",
+          "type": "IMAGEUPLOAD",
+          "widget": {
+            "name": "upload"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            36
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        "GiftHelperSuite_Example_Background_213ee241.png",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "GiftHelperSuite_Example_Background_213ee241.png",
+        "upload": "image"
+      },
+      "title": "直播间底图"
+    },
+    {
+      "id": 22,
+      "type": "FastBottomFitOverlay",
+      "pos": [
+        1830,
+        90
+      ],
+      "size": [
+        380,
+        550
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "FastBottomFitOverlay",
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "inputs": [
+        {
+          "name": "background_image",
+          "type": "IMAGE",
+          "link": 36
+        },
+        {
+          "name": "layer_image",
+          "type": "IMAGE",
+          "link": 71
+        },
+        {
+          "name": "opacity",
+          "type": "FLOAT",
+          "widget": {
+            "name": "opacity"
+          },
+          "link": null
+        },
+        {
+          "name": "clip_if_too_tall",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "clip_if_too_tall"
+          },
+          "link": null
+        },
+        {
+          "name": "enable_packed_output",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "enable_packed_output"
+          },
+          "link": null
+        },
+        {
+          "name": "layer_mask",
+          "shape": 7,
+          "type": "MASK",
+          "link": 72
+        },
+        {
+          "name": "foreground_image",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "foreground_mask",
+          "shape": 7,
+          "type": "MASK",
+          "link": null
+        },
+        {
+          "name": "fade_frames",
+          "shape": 7,
+          "type": "INT",
+          "widget": {
+            "name": "fade_frames"
+          },
+          "link": null
+        },
+        {
+          "name": "packed_size_mode",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "packed_size_mode"
+          },
+          "link": null
+        },
+        {
+          "name": "preset",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "preset"
+          },
+          "link": null
+        },
+        {
+          "name": "fade_mode",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "fade_mode"
+          },
+          "link": null
+        },
+        {
+          "name": "top_fade_ratio",
+          "shape": 7,
+          "type": "FLOAT",
+          "widget": {
+            "name": "top_fade_ratio"
+          },
+          "link": null
+        },
+        {
+          "name": "background_fade_ratio",
+          "shape": 7,
+          "type": "FLOAT",
+          "widget": {
+            "name": "background_fade_ratio"
+          },
+          "link": null
+        },
+        {
+          "name": "rounded_rect_fade_ratio",
+          "shape": 7,
+          "type": "FLOAT",
+          "widget": {
+            "name": "rounded_rect_fade_ratio"
+          },
+          "link": null
+        },
+        {
+          "name": "rounded_corner_radius",
+          "shape": 7,
+          "type": "FLOAT",
+          "widget": {
+            "name": "rounded_corner_radius"
+          },
+          "link": null
+        },
+        {
+          "name": "center_scale",
+          "shape": 7,
+          "type": "FLOAT",
+          "widget": {
+            "name": "center_scale"
+          },
+          "link": null
+        },
+        {
+          "name": "chunk_size",
+          "type": "INT",
+          "widget": {
+            "name": "chunk_size"
+          },
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [
+            42,
+            73
+          ]
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": []
+        },
+        {
+          "name": "packed_image",
+          "type": "IMAGE",
+          "links": [
+            75,
+            77
+          ]
+        }
+      ],
+      "title": "贴底合成｜圆角渐变与分批拼版",
+      "widgets_values": [
+        1,
+        true,
+        true,
+        5,
+        "Fixed Canvas (1440x1280)",
+        "Low Coins",
+        "Rounded Rect",
+        0.045,
+        0,
+        0.255,
+        0.9,
+        1.0,
+        2
+      ],
+      "widgets_values_named": {
+        "opacity": 1,
+        "clip_if_too_tall": true,
+        "enable_packed_output": true,
+        "fade_frames": 5,
+        "packed_size_mode": "Fixed Canvas (1440x1280)",
+        "preset": "Low Coins",
+        "fade_mode": "Rounded Rect",
+        "top_fade_ratio": 0.045,
+        "background_fade_ratio": 0,
+        "rounded_rect_fade_ratio": 0.255,
+        "rounded_corner_radius": 0.9,
+        "center_scale": 1.0,
+        "chunk_size": 2
+      }
+    },
+    {
+      "id": 32,
+      "type": "GiftReviewLayout",
+      "title": "直播间、原片与拼版",
+      "pos": [
+        2300,
+        90
+      ],
+      "size": [
+        315,
+        145
+      ],
+      "mode": 0,
+      "flags": {},
+      "properties": {
+        "Node name for S&R": "GiftReviewLayout",
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "inputs": [
+        {
+          "name": "preview",
+          "type": "IMAGE",
+          "link": 73
+        },
+        {
+          "name": "original",
+          "type": "IMAGE",
+          "link": 74
+        },
+        {
+          "name": "packed",
+          "type": "IMAGE",
+          "link": 75
+        },
+        {
+          "name": "chunk_size",
+          "type": "INT",
+          "link": null,
+          "widget": {
+            "name": "chunk_size"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "comparison",
+          "type": "IMAGE",
+          "links": [
+            78
+          ]
+        }
+      ],
+      "widgets_values_named": {
+        "chunk_size": 4
+      },
+      "widgets_values": [
+        4
+      ],
+      "order": 8
+    },
+    {
+      "id": 23,
+      "type": "GiftBatchVideoSave",
+      "title": "三路并行编码｜直播间预览",
+      "pos": [
+        2650,
+        90
+      ],
+      "size": [
+        380,
+        1125
+      ],
+      "flags": {},
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "link": 42,
+          "type": "IMAGE"
+        },
+        {
+          "name": "packed",
+          "link": 77,
+          "type": "IMAGE"
+        },
+        {
+          "name": "comparison",
+          "link": 78,
+          "type": "IMAGE"
+        },
+        {
+          "name": "filename_prefix",
+          "link": null,
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          }
+        },
+        {
+          "name": "frame_rate",
+          "link": null,
+          "type": "FLOAT",
+          "widget": {
+            "name": "frame_rate"
+          }
+        },
+        {
+          "name": "crf",
+          "link": null,
+          "type": "INT",
+          "widget": {
+            "name": "crf"
+          }
+        },
+        {
+          "name": "batch_size",
+          "link": null,
+          "type": "INT",
+          "widget": {
+            "name": "batch_size"
+          }
+        },
+        {
+          "name": "save_output",
+          "link": null,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_output"
+          }
+        },
+        {
+          "name": "save_metadata",
+          "link": null,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_metadata"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "files",
+          "type": "GIFT_VIDEO_FILES",
+          "links": [
+            79,
+            80
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "GiftBatchVideoSave",
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "widgets_values": [
+        "black_BEN3_IO/Gift",
+        30.0,
+        19,
+        4,
+        false,
+        true
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "black_BEN3_IO/Gift",
+        "frame_rate": 30.0,
+        "crf": 19,
+        "batch_size": 4,
+        "save_output": false,
+        "save_metadata": true
+      },
+      "order": 9
+    },
+    {
+      "id": 25,
+      "type": "GiftBatchVideoView",
+      "title": "成片｜左遮罩 · 右预乘 RGB",
+      "pos": [
+        3100,
+        90
+      ],
+      "size": [
+        730,
+        850
+      ],
+      "flags": {},
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "files",
+          "link": 79,
+          "type": "GIFT_VIDEO_FILES"
+        },
+        {
+          "name": "view",
+          "link": null,
+          "type": "COMBO",
+          "widget": {
+            "name": "view"
+          }
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "GiftBatchVideoView",
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "widgets_values": [
+        "Packed"
+      ],
+      "widgets_values_named": {
+        "view": "Packed"
+      },
+      "order": 10
+    },
+    {
+      "id": 31,
+      "type": "GiftBatchVideoView",
+      "title": "核对｜直播间 · 原片 · 打包",
+      "pos": [
+        3890,
+        90
+      ],
+      "size": [
+        730,
+        850
+      ],
+      "flags": {},
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "files",
+          "link": 80,
+          "type": "GIFT_VIDEO_FILES"
+        },
+        {
+          "name": "view",
+          "link": null,
+          "type": "COMBO",
+          "widget": {
+            "name": "view"
+          }
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "GiftBatchVideoView",
+        "aux_id": "lingziwyh/ComfyUI-GiftHelperSuite"
+      },
+      "widgets_values": [
+        "Comparison"
+      ],
+      "widgets_values_named": {
+        "view": "Comparison"
+      },
+      "order": 11
+    }
+  ],
+  "links": [
+    [
+      36,
+      24,
+      0,
+      22,
+      0,
+      "IMAGE"
+    ],
+    [
+      42,
+      22,
+      0,
+      23,
+      0,
+      "IMAGE"
+    ],
+    [
+      57,
+      1,
+      0,
+      29,
+      0,
+      "IMAGE"
+    ],
+    [
+      65,
+      4,
+      0,
+      7,
+      0,
+      "BEN_MODEL"
+    ],
+    [
+      66,
+      1,
+      0,
+      7,
+      1,
+      "IMAGE"
+    ],
+    [
+      67,
+      7,
+      0,
+      27,
+      0,
+      "MASK"
+    ],
+    [
+      68,
+      1,
+      0,
+      18,
+      0,
+      "IMAGE"
+    ],
+    [
+      69,
+      29,
+      0,
+      18,
+      1,
+      "IMAGE"
+    ],
+    [
+      70,
+      27,
+      0,
+      18,
+      2,
+      "MASK"
+    ],
+    [
+      71,
+      18,
+      0,
+      22,
+      1,
+      "IMAGE"
+    ],
+    [
+      72,
+      18,
+      1,
+      22,
+      5,
+      "MASK"
+    ],
+    [
+      73,
+      22,
+      0,
+      32,
+      0,
+      "IMAGE"
+    ],
+    [
+      74,
+      1,
+      0,
+      32,
+      1,
+      "IMAGE"
+    ],
+    [
+      75,
+      22,
+      2,
+      32,
+      2,
+      "IMAGE"
+    ],
+    [
+      77,
+      22,
+      2,
+      23,
+      1,
+      "IMAGE"
+    ],
+    [
+      78,
+      32,
+      0,
+      23,
+      2,
+      "IMAGE"
+    ],
+    [
+      79,
+      23,
+      0,
+      25,
+      0,
+      "GIFT_VIDEO_FILES"
+    ],
+    [
+      80,
+      23,
+      0,
+      31,
+      0,
+      "GIFT_VIDEO_FILES"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "01   原片输入",
+      "bounding": [
+        0,
+        -29,
+        615,
+        1040
+      ],
+      "color": "#426280",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "02   BEN3 批量抠像与收边",
+      "bounding": [
+        625,
+        -29,
+        384,
+        1040
+      ],
+      "color": "#306f6b",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "03   主体调色、光效恢复与贴底合成",
+      "bounding": [
+        1020,
+        -29,
+        1230,
+        1270
+      ],
+      "color": "#66568b",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "04   拼接与并行编码  ·  30 fps",
+      "bounding": [
+        2260,
+        -29,
+        805,
+        1320
+      ],
+      "color": "#816443",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "05   打包与对比预览",
+      "bounding": [
+        3075,
+        -29,
+        1600,
+        1040
+      ],
+      "color": "#426280",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.32,
+      "offset": [
+        125,
+        220
+      ]
+    }
+  },
+  "version": 0.4
+}

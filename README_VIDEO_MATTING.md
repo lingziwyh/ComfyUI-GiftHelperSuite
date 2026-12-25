@@ -1,18 +1,27 @@
 # 自动视频前景遮罩 / Automatic video matting
 
-## 黑底礼物双通道抠像
+## v0.8.0 内置工作流
+
+[安装与模型下载](docs/INSTALL_080.md) · [黑底 BEN3](example_workflows/Gift_Black_BEN3.json) · [中价 3D 混合抠像](example_workflows/Gift_Mid3D_Hybrid.json)
+
+- 黑底示例用 #7 批量推理，#27 向内收 3 像素，#18 从原始 RGB 恢复光效、从后处理画面取主体。#22 贴底合成，默认每批 2 帧。
+- 中价示例由 #9 切镜，#10 抽检查帧。#55 的 threshold 越低，送审越敏感。budget 是每镜头检查帧的送审比例上限，向上取整。#57 只在有风险帧时请求 #34，异常候选保留 BEN3 结果。
+- #6 使用 MatAnyone2 双向传播并做结构和转场保护。#11 合并镜头，#49 修复切镜交界的近景掠过。#29 将原片接入图层与前景，主体遮罩接前景保护。#39 统一设为 30 fps。#58 控制示例用的缩放，生产素材需要原尺寸时可旁路。
+- 两份示例可以直接用本套件运行。下方旧工作流依赖仅针对原模板。算法可降低误遮与跳变风险，不能保证所有素材都不闪烁。
+
+## 旧版黑底礼物双通道抠像
 
 下载 [Gift_Black_Background_Dual_Matting.json](example_workflows/Gift_Black_Background_Dual_Matting.json) 并拖入 ComfyUI。默认素材为 640 × 640 的无声星环动画，共 60 帧。#1 可换成自己的黑底视频，#24 可换成直播间背景。
 
 ### 安装
 
-1. 安装或更新 [GiftHelperSuite](README.md) 至 v0.7.0。原来单独装过 `GiftRMBG3CheckFrames` 的用户，请把旧插件文件夹移到 `custom_nodes` 外备份，避免同名节点相互覆盖。原工作流可直接复用。
+1. 安装或更新 [GiftHelperSuite](README.md) 至 v0.7.0 或以上。原来单独装过 `GiftRMBG3CheckFrames` 的用户，请把旧插件文件夹移到 `custom_nodes` 外备份，避免同名节点相互覆盖。原工作流可直接复用。
 2. 使用带 `TextEncodeFibo2`、`trained_size` 和 CLIP 类型 `fibo2` 的 ComfyUI。实测核心版本为 `v0.47.1`。较旧的核心可能在 #12 校验时拒绝 `fibo2`，或在 #7 执行时提示需更新。
-3. 用 Manager 安装下表四个插件，或在 `ComfyUI/custom_nodes` 下分别克隆仓库。手动安装时，用运行 ComfyUI 的 Python 对每个插件执行 `python -m pip install -r 插件目录/requirements.txt`。确认 VideoHelperSuite 可以调用带 libx264 的 FFmpeg。
+3. 用 Manager 按需安装下表插件（MatAnyone 可选），或在 `ComfyUI/custom_nodes` 下分别克隆仓库。手动安装时，用运行 ComfyUI 的 Python 对每个插件执行 `python -m pip install -r 插件目录/requirements.txt`。确认 VideoHelperSuite 可以调用带 libx264 的 FFmpeg。
 
 | 依赖 | 用途 | 测试提交 |
 | --- | --- | --- |
-| [ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone) | #8 运行时加载 MatAnyone2，Manager 可能无法从工作流识别此依赖 | `87cbce38` |
+| [ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone) | #8 复用本地 MatAnyone2，可选 | `87cbce38` |
 | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | #1 和三个视频输出 | `775ae691` |
 | [KJNodes](https://github.com/kijai/ComfyUI-KJNodes) | #27 收缩遮罩，#30、#32 拼接对比 | `a3e7a0ed` |
 | [Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack) | #28 将各镜头的遮罩按序合批 | `8e17af95` |
@@ -52,14 +61,14 @@
 
 以下列表适用于 `Gift_Auto_Video_Matting.json`。黑底示例的 #7 已内置，使用上方的安装清单。
 
-- [FuouM/ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone)：需支持 `MatAnyone2`；已测试 2.1.4 / commit `87cbce38c03bb359471bd23704ebd1720e98a842`。
+- [FuouM/ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone)（可选）：需支持 `MatAnyone2`；已测试 2.1.4 / commit `87cbce38c03bb359471bd23704ebd1720e98a842`。
 - [1038lab/ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG)：提供 InSPyReNet / RMBG 等检查帧遮罩。
 - [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite)：示例的视频读取和导出。
 - [Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack) 提供 `MaskListToMaskBatch`。
 
 通过 ComfyUI Manager 或对应仓库安装；依赖请使用启动 ComfyUI 的同一个 Python。
 **不会在运行中自动 git clone 或 pip install，不会升级 torch/CUDA。**
-缺少 MatAnyone2 代码时，节点给出安装提示；不影响本包其他工具的注册。
+未安装 MatAnyone2 插件时，按[新版说明](docs/INSTALL_080.md)获取已固定版本的推理组件。
 切镜模型代码已经内置，不再依赖 ComfyUI-Video-Segmentation，也不需要 TensorFlow。
 
 ## 缺失权重自动下载

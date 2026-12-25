@@ -98,8 +98,55 @@ function syncPresetUI(node, presetName) {
     refreshWidgetState(node, presetName);
 }
 
+// Pre-0.6.1 graphs saved separate Top and Rounded switches. Both old and
+// current layouts can have 12 widgets, so check names and types first.
+function restoreLegacyOverlay(node) {
+    const values = node.widgets_values;
+    if (node.type !== NODE_NAME || !Array.isArray(values) || typeof values[4] !== "boolean") return;
+    const inputs = node.inputs ?? [];
+    const widgets = inputs.filter(input => input.widget);
+    if (![5, 9, 10, 12].includes(values.length)
+        || typeof values[2] !== "boolean" || typeof values[3] !== "number"
+        || (widgets.length && (widgets.length !== values.length || widgets[2].name !== "enable_top_fade"))
+        || widgets.some(input => input.link != null)
+        || inputs.slice(inputs.length - widgets.length).some(input => !input.widget)) return;
+    // Some LiteGraph exports omit all unconnected widget inputs.
+    const [opacity, clip, top, ratio, packed] = values;
+    const hasPreset = values.length === 12;
+    const [size = "Fit Content (Dynamic Height)", rounded = false, width = 0.16,
+           radius = 0.3, scale = 1] = values.slice(hasPreset ? 7 : 5);
+    if ((top && rounded) || typeof size !== "string" || typeof rounded !== "boolean") return;
+    const mapped = {
+        opacity,
+        clip_if_too_tall: clip,
+        enable_packed_output: packed,
+        fade_frames: 0,
+        packed_size_mode: size,
+        preset: hasPreset ? values[5] : "Custom",
+        fade_mode: top ? "Top Fade" : rounded ? "Rounded Rect" : "None",
+        top_fade_ratio: ratio,
+        background_fade_ratio: hasPreset ? values[6] : 0,
+        rounded_rect_fade_ratio: width,
+        rounded_corner_radius: radius,
+        center_scale: scale,
+        chunk_size: 0,
+    };
+    // Old production presets had different numeric values (e.g. 0.03 top).
+    const preset = PRESET_VALUES[mapped.preset];
+    if (!preset || Object.entries(preset).some(([key, v]) => mapped[key] !== v)) {
+        mapped.preset = "Custom";
+    }
+    node.widgets_values = Object.values(mapped);
+    if (node.widgets_values_named) node.widgets_values_named = mapped;
+    // All legacy sockets precede the unlinked widget inputs. Keep their slots.
+    node.inputs = inputs.filter(input => !input.widget);
+}
+
 app.registerExtension({
     name: "GiftHelperSuite.FastBottomFitOverlay.UI",
+    beforeConfigureGraph(data) {
+        for (const node of data?.nodes ?? []) restoreLegacyOverlay(node);
+    },
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData?.name !== NODE_NAME) return;
 

@@ -1,0 +1,5 @@
+# Install with the Python used by ComfyUI. Torch and torchvision come from ComfyUI.
+omegaconf>=2.3.0
+transformers>=4.56.0
+imageio-ffmpeg>=0.4.9
+opencv-python>=4.8
