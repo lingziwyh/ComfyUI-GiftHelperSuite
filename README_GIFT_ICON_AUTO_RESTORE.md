@@ -21,7 +21,7 @@ transparent PNGs, or connect the two RGBA outputs of #3 to Save Image.
 | Setting on #3 | BLACK ICON template |
 | --- | --- |
 | `fx_mode` / `fx_strength` / `alpha_cutoff` | `ae_auto` / 1 / 0 |
-| `enable_edge_fade` / `edge_fade_shape` | true / `bottom_natural` |
+| `enable_edge_fade` / `edge_fade_shape` | true / `dual_layer` |
 | `edge_guard_percent` / `edge_feather_percent` | 0 / 5.6 |
 | `crop_padding` / `output_padding` | 0 / 8 |
 | `target_size` / `thumbnail_size` | 1280 / 168 |
@@ -53,7 +53,7 @@ bright highlights and colored light. It estimates the noise ceiling from the
 median and median absolute deviation of local 99th percentiles. Gamma is derived
 from that ceiling to recover weak glow with a lower bound of 0.75 to limit excess
 opacity. A one-step mask residue is cleared only where the light was removed.
-The subject mask never clips the extent of the glow.
+The glow can extend beyond the subject mask.
 
 Pure black, fewer than 16 usable tiles or inconsistent tile levels trigger
 full recovery with black point 0 and gamma 1. Uniform gray haze and very dim
@@ -65,8 +65,9 @@ on these exceptions.
 Set `fx_mode` to `ae_full` to perform Max RGB Unmult on the original image and
 place the subject over that light with straight alpha inside this node. The
 subject mask limits only the foreground. The manual black point applies across
-the whole image, including when a bright subject touches the frame. The edge
-fade and final alpha cutoff apply once after compositing.
+the whole image, including when a bright subject touches the frame. The final
+alpha cutoff applies after compositing. The selected edge shape determines
+whether to feather the layers separately or together.
 
 For the full glow use `fx_strength=1`, `unmult_black_point=0`,
 `unmult_alpha_gamma=1`, `alpha_cutoff=0` and `enable_edge_fade=false`.
@@ -97,6 +98,31 @@ manual noise margin above the measured black floor. The automatic border-noise e
 may raise the effective black point for noisy/compressed sources. Lower the black point
 only when a genuinely useful dark effect disappears; raise it when faint haze expands
 the crop.
+
+## Separate subject and atmosphere with dual_layer
+
+The BLACK ICON template uses `dual_layer` by default from v0.10.0.
+For an existing workflow, enable `enable_edge_fade` on #3 and select
+`edge_fade_shape=dual_layer` with `fx_mode=ae_auto`.
+Select `bottom_natural` to switch back.
+An attached `edge_guard_mask` overrides either built-in shape.
+
+- The subject can extend past the circle. A cut at the bottom activates the
+  same shallow hem curve as `bottom_natural`. Intact floating shapes skip
+  the hem. Actual top or side cuts receive a small local fade capped at 2%.
+- The atmosphere remains at full strength through 86% of the guide radius.
+  It fades smoothly to zero at the circle. The original BEN3 mask excludes
+  the subject from this light before the hem is softened. This prevents a
+  second copy of the hem showing through. Semi-transparent edges contribute
+  their uncovered fraction of light once.
+- Both exports use the full source frame, centered inside `output_padding`.
+  This keeps the circle aligned with the guide and disables tight cropping
+  and `crop_padding` for this mode. Rectangular inputs keep their aspect
+  ratio and the atmosphere also fades at the shorter dimension's boundaries.
+
+Check #1 if a fan, plume or ribbon is missing. Any detail omitted by BEN3
+is treated as atmosphere and can fade at the circle. Use `bottom_natural`
+when an outer arc of light should extend beyond the guide.
 
 ## Natural lower edge and local edge protection in BLACK ICON
 
@@ -175,9 +201,10 @@ Connect `edge_guard_mask` to override any generated matte. Its semantics are `1=
 
 ## Crop and resize behavior
 
-- Normally the crop bounds come from the combined alpha of the subject and
-  restored effects. A natural hem on a cut subject keeps the original framing.
-- `crop_padding = 0` produces a true tight crop.
+- `dual_layer` keeps the original framing, as does `bottom_natural` when
+  the subject is cut at the bottom. Both skip `crop_padding` in these cases.
+- For other cases, the combined alpha of the subject and restored effects
+  determines the crop bounds. Set `crop_padding = 0` for a tight crop.
 - `output_padding = 8` leaves an 8 px transparent margin on the 1280 output; the 168
   margin is scaled proportionally (normally 1 px). Set it to 0 for a true edge fit.
 - RGB is resized through premultiplied alpha to prevent black/grey color fringing.

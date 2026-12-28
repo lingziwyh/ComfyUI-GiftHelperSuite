@@ -23,6 +23,11 @@ render. The suite's #8 loader uses `models/BEN/ben3.pth` and can download it
 on first use. Choose CPU at #8 if CUDA is unavailable. The template uses
 ComfyUI core and GiftHelperSuite only.
 
+The template requires GiftHelperSuite v0.10.0 or later. Node #3 uses
+`ae_auto` and `dual_layer` by default. The subject can extend outside the
+guide circle while the light fades toward its edge. For light trails that
+should cross the circle, switch `edge_fade_shape` back to `bottom_natural`.
+
 Check the BEN3 matte at #1 and the guide at #12. Save the transparent PNGs
 from #7 (1280) and #11 (168), or connect the corresponding RGBA outputs of
 #3 to Save Image for automatic file output. The template uses Preview Image

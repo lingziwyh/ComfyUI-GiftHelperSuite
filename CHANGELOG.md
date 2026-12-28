@@ -2,6 +2,12 @@
 
 版本号采用 `MAJOR.MINOR.PATCH`。以下 v0.1–v0.5 保留原 README 的历史记录；不为过去的提交补造发布日期。
 
+## v0.10.0 — 2026-12-28
+
+- [BLACK ICON 示例](example_workflows/Gift_Black_Icon_BEN3.json) 默认使用 `ae_auto` 和 `dual_layer`。更新套件后，已有工作流可在 #3 的 `edge_fade_shape` 中选择新模式。
+- `GiftIconAutoRestore` 使用原始 BEN3 遮罩从底层光效中排除主体。背景从内切圆半径的 86% 开始渐隐，到圆周完全透明。主体可伸出圆外，贴底时沿微弧羽化，顶部和左右被裁切时局部柔化。
+- 双层模式保留原图构图和两档透明输出。保留 `bottom_natural` 等旧选项、节点默认值和原有接线。详见 [ICON 使用说明](README_GIFT_ICON_AUTO_RESTORE.md)。
+
 ## v0.9.0 — 2026-12-28
 
 - 新增 [BLACK ICON 静图工作流](example_workflows/Gift_Black_Icon_BEN3.json)，使用套件内置的 BEN3 节点和 ComfyUI 核心节点。上传黑底图即可预览主体遮罩、线框和两档透明图。

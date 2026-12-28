@@ -186,7 +186,7 @@ class ExampleWorkflowTests(unittest.TestCase):
         ])
         for key, value in {
             "fx_mode": "ae_auto", "fx_strength": 1.0, "alpha_cutoff": 0.0,
-            "enable_edge_fade": True, "edge_fade_shape": "bottom_natural",
+            "enable_edge_fade": True, "edge_fade_shape": "dual_layer",
             "edge_guard_percent": 0.0, "edge_feather_percent": 5.6,
             "target_size": 1280, "thumbnail_size": 168, "preview_scale": 1.06,
             "preview_canvas_size": 1680, "output_padding": 8,

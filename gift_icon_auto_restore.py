@@ -28,7 +28,8 @@ from .gift_chroma_master.core.utils import image_bhwc_to_bchw, mask_to_bchw
 
 CATEGORY = "GiftHelperSuite/Icon"
 _PREVIEW_BACKGROUND_CPU: Optional[torch.Tensor] = None
-_EDGE_SHAPES = ("all_edges", "bottom_arc", "bottom_arc_safe", "bottom_natural")
+_EDGE_SHAPES = ("all_edges", "bottom_arc", "bottom_arc_safe", "bottom_natural", "dual_layer")
+_LIGHT_FADE_START = 0.86  # Fraction of the radius of the guide's inscribed circle.
 _NATURAL_HEM_RISE = 0.073
 _NATURAL_CORNER_RADIUS = 0.14  # Approximate corner markers on the 1340 px preview guide.
 
@@ -560,6 +561,55 @@ def _resize_rgba_exact(rgba: torch.Tensor, height: int, width: int) -> torch.Ten
     return torch.cat((resized_rgb.clamp(0.0, 1.0), resized_alpha), dim=0)
 
 
+def _guide_light_mask(height: int, width: int, device: torch.device) -> torch.Tensor:
+    """Map the square guide back to the source, excluding export padding."""
+    radius = max(0.5, (max(height, width) - 1) * 0.5)
+    y = torch.arange(height, device=device, dtype=torch.float32) - (height - 1) * 0.5
+    x = torch.arange(width, device=device, dtype=torch.float32) - (width - 1) * 0.5
+    distance = torch.hypot(y[:, None], x[None, :]) / radius
+    # On non-square inputs the shorter dimension can cut through the circle.
+    # Taper there too, without stretching the circle into an ellipse.
+    if height != width and min(height, width) > 1:
+        short = y[:, None] if height < width else x[None, :]
+        distance = torch.maximum(distance, short.abs() * (2.0 / (min(height, width) - 1)))
+    return 1.0 - _smoothstep(distance, _LIGHT_FADE_START, 1.0)
+
+
+def _dual_layer_over(
+    subject: torch.Tensor, mask: torch.Tensor, light_rgb: torch.Tensor, light_alpha: torch.Tensor,
+    margin_percent: float, feather_percent: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Keep the original BEN3 holdout independent of the foreground's new hem."""
+    height, width = light_alpha.shape
+    subject = _resize_rgba_exact(subject, height, width)
+    reducing = height < mask.shape[0] or width < mask.shape[1]
+    mask = _interpolate(
+        mask[None, None], (height, width), mode="area" if reducing else "bilinear"
+    )[0, 0].clamp(0.0, 1.0)
+    matte = subject[3]
+    hem = _natural_bottom_alpha(matte, matte, margin_percent, feather_percent)
+    front = matte if hem is None else hem
+    # Only genuine subject cuts need a narrow top/side guard. Light never
+    # triggers it, and the bottom already has its own contact test above.
+    contacts = _natural_edge_contacts(matte, (0, height, 0, width), hem_strip=None)
+    contacts.pop("bottom", None)
+    if contacts:
+        layer = torch.cat((subject[:3], front[None]), dim=0)
+        _feather_natural_edges(layer, matte, contacts, margin_percent, min(feather_percent, 2.0))
+        front = layer[3]
+
+    # Unmult includes the original subject. Reserve its coverage BEFORE
+    # feathering so reducing the hem reveals transparency, not a second hem.
+    # 'back' already accounts for occlusion. Applying normal-over again
+    # would attenuate translucent hair and fabric twice.
+    circle = _guide_light_mask(height, width, light_alpha.device)
+    back = light_alpha * circle * (1.0 - mask)
+    alpha = front + back
+    premult = subject[:3] * front[None] + light_rgb * back[None]
+    rgb = torch.where(alpha[None] > 1.0e-6, premult / alpha[None].clamp_min(1.0e-6), 0.0)
+    return rgb.clamp(0.0, 1.0), alpha.clamp(0.0, 1.0)
+
+
 def _fit_rgba_to_square(
     rgba: torch.Tensor, size: int, padding: int, *,
     contacts=None, subject=None, margin_percent=0.0, feather_percent=0.0,
@@ -713,8 +763,8 @@ class GiftIconAutoRestore:
     RETURN_NAMES = ("preview", "icon_1280_rgba", "icon_168_rgba")
     OUTPUT_TOOLTIPS = (
         "ICON composited over preview_background or the bundled ICON guide.",
-        "Tight-cropped RGBA, long side fitted to target_size, transparent short-side padding.",
-        "Straight RGBA thumbnail resized from the same source crop as the standard ICON.",
+        "Straight RGBA fitted to target_size. dual_layer preserves the source framing.",
+        "Straight RGBA thumbnail using the same framing as the standard ICON.",
     )
     DESCRIPTION = (
         "Restore light from the original black render and export transparent ICONs. "
@@ -808,7 +858,8 @@ class GiftIconAutoRestore:
                     tooltip=(
                         "Feather width in percent of the short side. bottom_natural uses "
                         "the source for the hem and 90% of this width on other fitted edge cuts. "
-                        "The two arc modes use the fitted square."
+                        "dual_layer uses this for the subject hem only, with top/side cuts "
+                        "capped at 2%. The two arc modes use the fitted square."
                     ),
                 ),
                 "min_effect_visibility": _float(
@@ -826,7 +877,7 @@ class GiftIconAutoRestore:
                     0,
                     256,
                     advanced=True,
-                    tooltip="Optional pixels kept around the valid final-alpha bounds.",
+                    tooltip="Extra pixels around a tight crop. Ignored when the source frame is kept.",
                 ),
                 "output_padding": _int(
                     8,
@@ -899,6 +950,8 @@ class GiftIconAutoRestore:
                     {
                         "default": "all_edges",
                         "tooltip": (
+                            "dual_layer lets the subject extend beyond the circle, softens a "
+                            "cut hem and fades only the background light from 86% to 100% radius. "
                             "bottom_natural keeps source framing when the subject touches the "
                             "bottom, softens cut spans and allows breakouts past the guide circle. "
                             "Clipped bottom light follows the hem or fades locally without one. "
@@ -947,6 +1000,7 @@ class GiftIconAutoRestore:
         built_in = bool(enable_edge_fade) and edge_guard_mask is None
         bottom_arc = built_in and edge_fade_shape in ("bottom_arc", "bottom_arc_safe")
         natural = built_in and edge_fade_shape == "bottom_natural"
+        dual_layer = built_in and edge_fade_shape == "dual_layer"
         subject_rgb, embedded_alpha = image_bhwc_to_bchw(subject_rgba)
         output_device = subject_rgb.device
         process_device = _resolve_processing_device(subject_rgb, str(performance_mode))
@@ -959,14 +1013,15 @@ class GiftIconAutoRestore:
             fx_strength, unmult_black_point, fx_reach, fx_edge_feather, alpha_cutoff,
             built_in and edge_fade_shape == "all_edges", edge_guard_percent, edge_feather_percent,
             min_effect_visibility, edge_guard_mask, fx_mode, unmult_alpha_gamma,
-            include_subject=True,
+            include_subject=True, dual_layer=dual_layer,
         )
 
         icons = []
         thumbnails = []
         for index, (output_rgb, output_alpha, subject) in enumerate(frames):
             height, width = output_alpha.shape
-            preserve_frame = False
+            # Refitting a feathered circle would move it off the preview guide.
+            preserve_frame = dual_layer
             hem_strip = None
             if natural:
                 softened = _natural_bottom_alpha(
@@ -1060,7 +1115,7 @@ class GiftIconAutoRestore:
         fx_strength, unmult_black_point, fx_reach, fx_edge_feather, alpha_cutoff,
         enable_edge_fade, edge_guard_percent, edge_feather_percent,
         min_effect_visibility, edge_guard_mask, fx_mode, unmult_alpha_gamma,
-        *, include_subject=False,
+        *, include_subject=False, dual_layer=False,
     ):
         if embedded_alpha is None:
             embedded_alpha = torch.ones_like(subject_rgb[:, :1])
@@ -1142,16 +1197,23 @@ class GiftIconAutoRestore:
                     mode="max_rgb", black_point=black, alpha_gamma=gamma,
                 )
                 subject = torch.cat((subject_rgb[index], subject_alpha[index]), dim=0)
-                composite, = over.alpha_over(
-                    background=light,
-                    foreground=subject.movedim(0, -1).unsqueeze(0),
-                    background_opacity=float(fx_strength),
-                    resize_foreground_to_background="bilinear",
-                    foreground_rgb_mode="straight_rgb_standard",
-                    output_rgb_mode="straight_alpha_standard",
-                )
-                rgb = composite[0, ..., :3].movedim(-1, 0)
-                alpha = composite[0, ..., 3]
+                if dual_layer:
+                    rgb, alpha = _dual_layer_over(
+                        subject, foreground[index, 0], light[0, ..., :3].movedim(-1, 0),
+                        (light[0, ..., 3] * float(fx_strength)).clamp(0.0, 1.0),
+                        edge_guard_percent, edge_feather_percent,
+                    )
+                else:
+                    composite, = over.alpha_over(
+                        background=light,
+                        foreground=subject.movedim(0, -1).unsqueeze(0),
+                        background_opacity=float(fx_strength),
+                        resize_foreground_to_background="bilinear",
+                        foreground_rgb_mode="straight_rgb_standard",
+                        output_rgb_mode="straight_alpha_standard",
+                    )
+                    rgb = composite[0, ..., :3].movedim(-1, 0)
+                    alpha = composite[0, ..., 3]
                 if fx_mode == "ae_auto" and black > 0:
                     # Remove a one-step matte residue only where no light survived.
                     residue = (light[0, ..., 3] == 0) & (alpha <= 1.0 / 255.0 + 1e-7)
@@ -1223,12 +1285,18 @@ class GiftIconAutoRestore:
                 torch.zeros_like(effect_alpha),
             )
 
-            output_rgb, output_alpha = _normal_over(
-                subject_rgb[index],
-                subject_alpha[index, 0],
-                effect_rgb,
-                effect_alpha,
-            )
+            if dual_layer:
+                subject = torch.cat((subject_rgb[index], subject_alpha[index]), dim=0)
+                output_rgb, output_alpha = _dual_layer_over(
+                    subject, mask, effect_rgb, effect_alpha, edge_guard_percent, edge_feather_percent,
+                )
+            else:
+                output_rgb, output_alpha = _normal_over(
+                    subject_rgb[index],
+                    subject_alpha[index, 0],
+                    effect_rgb,
+                    effect_alpha,
+                )
             output_alpha = torch.where(
                 output_alpha > float(alpha_cutoff),
                 output_alpha,

@@ -89,7 +89,7 @@ class GiftIconAutoRestoreTests(unittest.TestCase):
         self.assertEqual(optional["fx_mode"][1]["default"], "legacy_auto")
         self.assertEqual(optional["unmult_alpha_gamma"][1]["default"], 1.0)
         self.assertEqual(optional["edge_fade_shape"][0], [
-            "all_edges", "bottom_arc", "bottom_arc_safe", "bottom_natural",
+            "all_edges", "bottom_arc", "bottom_arc_safe", "bottom_natural", "dual_layer",
         ])
         self.assertEqual(optional["edge_fade_shape"][1]["default"], "all_edges")
 
@@ -640,6 +640,82 @@ class GiftIconAutoRestoreTests(unittest.TestCase):
             self.assertEqual(float(after[0, y, -pad-1, 3]), 0.0)
             self.assertTrue(torch.equal(before[0, :, :y], after[0, :, :y]))
 
+    def test_dual_layer_circle_only_fades_light_and_preserves_floating_details(self):
+        subject = torch.zeros(1, 201, 201, 4)
+        subject[:, 8:22, 8:22] = torch.tensor([1.0, 0.5, 0.1, 1.0])
+        subject[:, 183:199, 174:192] = torch.tensor([0.7, 0.2, 0.1, 1.0])
+        source = torch.zeros(1, 201, 201, 3)
+        source[..., 2] = 0.6
+        preview, icon, _ = self.node_class().restore_and_export(
+            subject, subject[..., 3], source, fx_mode="ae_full", fx_strength=1.0,
+            unmult_black_point=0.0, edge_fade_shape="dual_layer", alpha_cutoff=0.0,
+            target_size=201, thumbnail_size=67, output_padding=0, performance_mode="cpu",
+            preview_scale=1.0, preview_background=torch.zeros_like(source),
+        )
+        torch.testing.assert_close(icon[0, 12, 12], subject[0, 12, 12])
+        torch.testing.assert_close(icon[0, 198, 180], subject[0, 198, 180])
+        self.assertTrue(bool((icon[0, 35, 8] == 0).all()))
+        for distance, expected in ((0, 0.6), (86, 0.6), (93, 0.3), (100, 0.0)):
+            for y, x in ((100, 100+distance), (100-distance, 100)):
+                self.assertAlmostEqual(float(icon[0, y, x, 3]), expected, places=5)
+        torch.testing.assert_close(preview, icon[..., :3] * icon[..., 3:])
+
+    def test_dual_layer_keeps_floating_subject_position_without_glow(self):
+        subject = torch.zeros(1, 96, 96, 4)
+        subject[:, 13:29, 61:77] = torch.tensor([0.7, 0.4, 0.1, 1.0])
+        for padding in (0, 12):
+            with self.subTest(crop_padding=padding):
+                _, icon, thumb = self.node_class().restore_and_export(
+                    subject, subject[..., 3], subject[..., :3], fx_mode="ae_auto",
+                    fx_strength=1.0, edge_fade_shape="dual_layer", crop_padding=padding,
+                    output_padding=0, target_size=96, thumbnail_size=48,
+                    preview_canvas_size=96, performance_mode="cpu",
+                )
+                torch.testing.assert_close(icon, subject)
+                torch.testing.assert_close(thumb[..., 3], subject[..., 3].reshape(1, 48, 2, 48, 2).mean((2, 4)))
+
+    def test_dual_layer_holds_out_unfaded_hem_and_weights_soft_edges_once(self):
+        subject = torch.zeros(1, 100, 100, 4)
+        subject[:, 40:, 37:63] = torch.tensor([1.0, 0.0, 0.0, 0.5])
+        mask = subject[..., 3].clone()
+        mask[:, 70:, 37:63] = 1.0
+        source = torch.zeros(1, 100, 100, 3)
+        source[:, 36:, 35:65, 2] = 1.0
+        for mode in ("ae_full", "ae_auto", "legacy_auto"):
+            with self.subTest(mode=mode):
+                _, icon, thumb = self.node_class().restore_and_export(
+                    subject, mask, source, fx_mode=mode, fx_strength=1.0, fx_reach=0.6,
+                    unmult_black_point=0.0, edge_fade_shape="dual_layer",
+                    edge_feather_percent=10.0, target_size=100, thumbnail_size=50,
+                    preview_canvas_size=100, output_padding=0, performance_mode="cpu",
+                )
+                # The soft central edge gets 50% red plus 50% blue, exactly once.
+                torch.testing.assert_close(icon[0, 50, 50], torch.tensor([0.5, 0., 0.5, 1.]))
+                # Opaque BEN3 mask, half-transparent red fabric, half-faded hem.
+                torch.testing.assert_close(
+                    icon[0, 94, 50], torch.tensor([1., 0., 0., 0.25]), atol=0.002, rtol=0,
+                )
+                self.assertTrue(bool((icon[0, -1] == 0).all()))
+                torch.testing.assert_close(thumb[..., 3], icon[..., 3].reshape(1,50,2,50,2).mean((2,4)))
+
+    def test_dual_layer_maps_broadcast_masks_to_rectangular_light_and_preserves_padding(self):
+        subject = torch.zeros(1, 24, 32, 4)
+        subject[:, 8:18, :6] = torch.tensor([1., 0., 0., 1.])
+        source = torch.ones(2, 48, 64, 4)
+        source[0, ..., 3] = 0.25
+        source[1, ..., 3] = 0.75
+        _, icon, _ = self.node_class().restore_and_export(
+            subject, subject[..., 3], source, fx_mode="ae_full", fx_strength=1.0,
+            unmult_black_point=0.0, edge_fade_shape="dual_layer", alpha_cutoff=0.0,
+            target_size=72, thumbnail_size=18, output_padding=4, performance_mode="cpu",
+            preview_canvas_size=72,
+        )
+        torch.testing.assert_close(icon[:, 36, 36, 3], torch.tensor([0.25, 0.75]))
+        self.assertTrue(bool((icon[:, :13] == 0).all()))
+        self.assertTrue(bool((icon[:, :, :5] == 0).all()))
+        torch.testing.assert_close(icon[0, 36, 8], torch.tensor([1., 0., 0., 1.]))
+        self.assertTrue(bool(torch.isfinite(icon).all()))
+
     def test_bottom_arc_respects_existing_switch_guard_override_and_margin(self):
         subject = torch.ones(1, 64, 64, 4)
         run = self.node_class().restore_and_export
@@ -649,7 +725,7 @@ class GiftIconAutoRestoreTests(unittest.TestCase):
             thumbnail_size=16, preview_canvas_size=64, performance_mode="cpu",
         )
         for enabled, mask in ((False, None), (True, torch.full((1, 64, 64), 0.6))):
-            for shape in ("all_edges", "bottom_arc", "bottom_arc_safe", "bottom_natural"):
+            for shape in ("all_edges", "bottom_arc", "bottom_arc_safe", "bottom_natural", "dual_layer"):
                 _, icon, _ = run(
                     *inputs, enable_edge_fade=enabled, edge_guard_mask=mask,
                     edge_fade_shape=shape, **options,

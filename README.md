@@ -1,6 +1,6 @@
 # ComfyUI-GiftHelperSuite
 
-**v0.9.0 · 2026-12-28** · [更新记录](CHANGELOG.md) · [示例工作流](example_workflows/README.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
+**v0.10.0 · 2026-12-28** · [更新记录](CHANGELOG.md) · [示例工作流](example_workflows/README.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
 
 面向 **AI 礼物动效、直播间合成、自动视频抠像和 RGBA ICON** 的 ComfyUI 工具包。
 
@@ -8,7 +8,7 @@ Tools for AI gift effects, livestream compositing, adaptive video matting and RG
 
 **[安装、更新和模型下载](docs/INSTALL_080.md)** · [BLACK ICON 静图](example_workflows/Gift_Black_Icon_BEN3.json) · [黑底 BEN3 视频](example_workflows/Gift_Black_BEN3.json) · [中价 3D 混合示例](example_workflows/Gift_Mid3D_Hybrid.json)
 
-**v0.9.0 新增 BLACK ICON 静图示例。** 将工作流拖入 ComfyUI，在 #10 上传一张黑底图。BEN3 提取主体，#3 逐图估计黑点与 Gamma，恢复全图光效，自动为触边区域羽化。#12 显示线框预览，#7 和 #11 分别提供 1280、168 透明图。
+**v0.10.0 的 BLACK ICON 示例默认使用双层蒙版。** 在 #10 上传黑底原图。#3 自动估计黑点与 Gamma，按 BEN3 遮罩分开处理主体和背景光效。主体可以伸出内切圆，光效沿圆周渐隐。#12 显示线框预览，#7 和 #11 分别提供 1280、168 透明图。
 
 上述三份示例只用本套件和 ComfyUI 核心节点。视频示例默认输出 30 fps 的无声预览、左右拼版和对照视频。模型按需下载并核验 SHA-256。旧版示例与节点 ID 继续保留。
 
@@ -82,7 +82,7 @@ git pull --ff-only
 
 | 工作流 | 内容 | 素材与模型 |
 | --- | --- | --- |
-| [BLACK ICON · BEN3 静图](example_workflows/Gift_Black_Icon_BEN3.json) | 主体分割、光效还原、自然下摆、四角保护、双尺寸透明图 | #10 上传黑底原图，#8 加载 BEN3 |
+| [BLACK ICON · BEN3 静图](example_workflows/Gift_Black_Icon_BEN3.json) | 主体分割、光效还原、微弧下摆、背景圆形渐隐、双尺寸透明图 | #10 上传黑底原图，#8 加载 BEN3 |
 | [黑底 · BEN3 批量抠像](example_workflows/Gift_Black_BEN3.json) | 批量分割、原片光效、后处理 | 星环 60 帧，BEN3 |
 | [中价 3D · 混合智能纠偏](example_workflows/Gift_Mid3D_Hybrid.json) | BEN3、按需 RMBG 3.0、MatAnyone2 时序与主体保护 | 124 帧，#58 默认缩到约 0.5 MP，原尺寸可旁路 |
 | [Gift PostFX Example](example_workflows/Gift_PostFX_Example.json) | 视频后处理与贴底合成 | 内置示例视频 / 背景；不需要推理模型 |
@@ -206,9 +206,11 @@ Packed 支持三种尺寸：
 - `icon_1280_rgba`：默认 1280 方形 RGBA ICON。
 - `icon_168_rgba`：从合成结果独立缩放的默认 168 方形 RGBA ICON。
 
-[BLACK ICON](example_workflows/Gift_Black_Icon_BEN3.json) 使用 `ae_auto` 和 `bottom_natural`。主体贴底时保留构图，沿自然曲线淡出下摆和贴底烟雾。相邻两边同时触边时使用 14% 圆角。主体未被截断时，完整的轮廓可以超出预览内切圆。预览线框不会写进透明图。
+[BLACK ICON](example_workflows/Gift_Black_Icon_BEN3.json) 默认使用 `ae_auto` 和 `dual_layer`。双层模式保留原图构图，先用原始 BEN3 遮罩从底层光效中排除主体，避免羽化后露出重复的下摆。背景光效从内切圆半径的 86% 开始渐隐，到圆周完全透明。主体可以伸出内切圆，贴底时沿微弧羽化。预览线框不会写进透明图。
 
-旧工作流未指定新选项时继续使用 `legacy_auto` 和 `all_edges`。要采用新效果，可在原节点选择上述两个模式，光效强度设为 1，Alpha 阈值和内缩设为 0，开启边缘羽化并设为 5.6%，预览缩放设为 1.06。手动控制黑点与 Gamma 可选 `ae_full`。[参数与示例](README_GIFT_ICON_AUTO_RESTORE.md)
+如果想保留圆外的光带，可将 #3 的 `edge_fade_shape` 切回 `bottom_natural`。该模式沿自然曲线淡出贴底的下摆和烟雾，相邻两边同时触边时使用 14% 圆角。
+
+旧工作流未指定新选项时继续使用 `legacy_auto` 和 `all_edges`。要采用新效果，在原节点选择 `fx_mode=ae_auto` 和 `edge_fade_shape=dual_layer`，光效强度设为 1，Alpha 阈值和内缩设为 0，开启边缘羽化并设为 5.6%，预览缩放设为 1.06。手动控制黑点与 Gamma 可选 `ae_full`。[参数与示例](README_GIFT_ICON_AUTO_RESTORE.md)
 
 ### 序列与 RGBA 工具
 
@@ -291,7 +293,7 @@ node tests/test_overlay_widgets.cjs
 
 单元测试不下载模型。视频抠像功能合并时另做了空模型目录下载、离线复用，以及同参数 124 帧迁移对照；详见[更新记录](CHANGELOG.md)。短片对照不代表所有素材质量都已通过。
 
-版本号由入口 `__version__` 导出，README 与 CHANGELOG 同步维护。当前 Git 版本为 **v0.9.0**。
+版本号由入口 `__version__` 导出，README 与 CHANGELOG 同步维护。当前 Git 版本为 **v0.10.0**。
 
 ## 许可与作者
 
