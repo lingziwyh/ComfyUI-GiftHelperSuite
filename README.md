@@ -1,14 +1,16 @@
 # ComfyUI-GiftHelperSuite
 
-**v0.8.0 · 2026-12-25** · [更新记录](CHANGELOG.md) · [示例工作流](example_workflows/README.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
+**v0.9.0 · 2026-12-28** · [更新记录](CHANGELOG.md) · [示例工作流](example_workflows/README.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
 
 面向 **AI 礼物动效、直播间合成、自动视频抠像和 RGBA ICON** 的 ComfyUI 工具包。
 
 Tools for AI gift effects, livestream compositing, adaptive video matting and RGBA ICON preparation.
 
-**[安装、更新和模型下载](docs/INSTALL_080.md)** · [黑底 BEN3 示例](example_workflows/Gift_Black_BEN3.json) · [中价 3D 混合示例](example_workflows/Gift_Mid3D_Hybrid.json)
+**[安装、更新和模型下载](docs/INSTALL_080.md)** · [BLACK ICON 静图](example_workflows/Gift_Black_Icon_BEN3.json) · [黑底 BEN3 视频](example_workflows/Gift_Black_BEN3.json) · [中价 3D 混合示例](example_workflows/Gift_Mid3D_Hybrid.json)
 
-两份新版示例只用本套件和 ComfyUI 核心节点。视频可拖入读取节点，默认输出 30 fps 的无声预览、左右拼版和对照视频。模型按需下载并核验 SHA-256。旧版示例与节点 ID 继续保留。
+**v0.9.0 新增 BLACK ICON 静图示例。** 将工作流拖入 ComfyUI，在 #10 上传一张黑底图。BEN3 提取主体，#3 逐图估计黑点与 Gamma，恢复全图光效，自动为触边区域羽化。#12 显示线框预览，#7 和 #11 分别提供 1280、168 透明图。
+
+上述三份示例只用本套件和 ComfyUI 核心节点。视频示例默认输出 30 fps 的无声预览、左右拼版和对照视频。模型按需下载并核验 SHA-256。旧版示例与节点 ID 继续保留。
 
 ## 功能与文档
 
@@ -50,7 +52,8 @@ git pull --ff-only
 | 两个旧版视频抠像示例共用 | [ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone)（MatAnyone2，可选复用）、VideoHelperSuite、[Impact Pack](https://github.com/ltdrdata/ComfyUI-Impact-Pack)（MaskListToMaskBatch） |
 | 黑底礼物双通道抠像 | 另装 [KJNodes](https://github.com/kijai/ComfyUI-KJNodes)，准备支持 Fibo2 的 ComfyUI 和 [RMBG 3.0 模型文件](README_VIDEO_MATTING.md) |
 | 原版自动视频抠像 | 另装 [ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG) |
-| 完整 ICON 示例 | 模板中指定的 Klein 模型及上游节点；不是仅安装 ICON 恢复节点就能运行整条流 |
+| BLACK ICON 静图示例 | 本套件的 BEN3 加载与分割节点，使用下方 BEN3 权重 |
+| 旧版 ICON Production 示例 | 模板中指定的 Klein 模型及上游节点 |
 
 外部插件的 requirements 应使用**启动 ComfyUI 的同一个 Python 环境**安装。本包不会在执行节点时静默 git clone、pip install 或升级 torch/CUDA。
 
@@ -58,7 +61,7 @@ git pull --ff-only
 
 | 模型 | 何时下载 | 新下载位置 |
 | --- | --- | --- |
-| BEN3 | 两份新版示例 #4 | `models/BEN/ben3.pth` |
+| BEN3 | BLACK ICON 静图 #8，黑底 BEN3 和中价 3D 视频 #4 | `models/BEN/ben3.pth` |
 | RMBG 3.0、文本编码器和 VAE | 新版中价 #34，仅在有风险帧时执行 | [文件和下载地址](docs/INSTALL_080.md) |
 | TransNetV2 | 首次执行自动切镜且找不到有效权重时 | `models/GiftHelperSuite/transnetv2-pytorch-weights.pth` |
 | MatAnyone2 | 首次执行自适应视频抠像且找不到有效权重时 | `models/GiftHelperSuite/matanyone2.pth` |
@@ -79,6 +82,7 @@ git pull --ff-only
 
 | 工作流 | 内容 | 素材与模型 |
 | --- | --- | --- |
+| [BLACK ICON · BEN3 静图](example_workflows/Gift_Black_Icon_BEN3.json) | 主体分割、光效还原、自然下摆、四角保护、双尺寸透明图 | #10 上传黑底原图，#8 加载 BEN3 |
 | [黑底 · BEN3 批量抠像](example_workflows/Gift_Black_BEN3.json) | 批量分割、原片光效、后处理 | 星环 60 帧，BEN3 |
 | [中价 3D · 混合智能纠偏](example_workflows/Gift_Mid3D_Hybrid.json) | BEN3、按需 RMBG 3.0、MatAnyone2 时序与主体保护 | 124 帧，#58 默认缩到约 0.5 MP，原尺寸可旁路 |
 | [Gift PostFX Example](example_workflows/Gift_PostFX_Example.json) | 视频后处理与贴底合成 | 内置示例视频 / 背景；不需要推理模型 |
@@ -196,13 +200,15 @@ Packed 支持三种尺寸：
 
 ### Gift Icon Auto Restore
 
-`GiftIconAutoRestore` 接收已分离的主体及原始黑底图，恢复光效、抑制抬黑噪声、窄边羽化、紧边裁切，并输出：
+`GiftIconAutoRestore` 接收主体 RGBA、主体遮罩和原始黑底图。所有光效还原与合成都在节点内完成。三个输出依次为
 
 - `preview`：背景预览，未连接背景时使用内置参考底图。
 - `icon_1280_rgba`：默认 1280 方形 RGBA ICON。
-- `icon_168_rgba`：从紧边源图独立缩放的默认 168 方形 RGBA ICON。
+- `icon_168_rgba`：从合成结果独立缩放的默认 168 方形 RGBA ICON。
 
-恢复节点本身不运行 Klein；Klein 位于完整示例的上游。默认边缘羽化只覆盖画布短边外侧 2.5%，中心区域不变。[参数与有效像素说明](README_GIFT_ICON_AUTO_RESTORE.md)
+[BLACK ICON](example_workflows/Gift_Black_Icon_BEN3.json) 使用 `ae_auto` 和 `bottom_natural`。主体贴底时保留构图，沿自然曲线淡出下摆和贴底烟雾。相邻两边同时触边时使用 14% 圆角。主体未被截断时，完整的轮廓可以超出预览内切圆。预览线框不会写进透明图。
+
+旧工作流未指定新选项时继续使用 `legacy_auto` 和 `all_edges`。要采用新效果，可在原节点选择上述两个模式，光效强度设为 1，Alpha 阈值和内缩设为 0，开启边缘羽化并设为 5.6%，预览缩放设为 1.06。手动控制黑点与 Gamma 可选 `ae_full`。[参数与示例](README_GIFT_ICON_AUTO_RESTORE.md)
 
 ### 序列与 RGBA 工具
 
@@ -285,7 +291,7 @@ node tests/test_overlay_widgets.cjs
 
 单元测试不下载模型。视频抠像功能合并时另做了空模型目录下载、离线复用，以及同参数 124 帧迁移对照；详见[更新记录](CHANGELOG.md)。短片对照不代表所有素材质量都已通过。
 
-版本号由入口 `__version__` 导出，README 与 CHANGELOG 同步维护。当前 Git 版本为 **v0.8.0**。
+版本号由入口 `__version__` 导出，README 与 CHANGELOG 同步维护。当前 Git 版本为 **v0.9.0**。
 
 ## 许可与作者
 

@@ -142,6 +142,57 @@ class ExampleWorkflowTests(unittest.TestCase):
             load_images[0]["widgets_values"][0], "GiftHelperSuite_Icon_Source.png"
         )
 
+    def test_black_icon_example_uses_internal_ben3_and_preserves_output_order(self):
+        from tests.test_registration import load_suite
+
+        suite = load_suite()
+        text = (EXAMPLE_DIR / "Gift_Black_Icon_BEN3.json").read_text("utf-8")
+        for private in ("fullpath", "comfyui_mcp", "Clipboard", "ComfyUI_temp_", "image ("):
+            self.assertNotIn(private, text)
+        self.assertNotRegex(text, r"\b[A-Za-z]:[\\/]")
+        graph = json.loads(text)
+        self.assertEqual(graph["version"], 0.4)
+        nodes = {n["id"]: n for n in graph["nodes"]}
+        self.assertEqual(len(nodes), len(graph["nodes"]))
+        core = {"LoadImage", "MaskPreview", "PreviewImage"}
+        self.assertFalse({n["type"] for n in nodes.values()} - core - set(suite.NODE_CLASS_MAPPINGS))
+        self.assertEqual(nodes[10]["widgets_values"][0], "GiftHelperSuite_Icon_Source.png")
+        self.assertEqual(nodes[8]["type"], "GiftLoadBEN3")
+        self.assertEqual(nodes[5]["type"], "GiftBEN3Batch")
+        self.assertEqual(nodes[9]["type"], "GiftChromaMasterPackRGBA")
+        self.assertEqual(nodes[3]["type"], "GiftIconAutoRestore")
+        sources = {}
+        for link, origin, slot, target, port, kind in graph["links"]:
+            src = nodes[origin]["outputs"][slot]
+            dst = nodes[target]["inputs"][port]
+            self.assertIn(link, src["links"])
+            self.assertEqual(dst["link"], link)
+            self.assertEqual(src["type"], kind)
+            self.assertEqual(dst["type"], kind)
+            sources[target, dst["name"]] = (origin, slot)
+        self.assertEqual(sources, {
+            (5, "ben_model"): (8, 0), (5, "image"): (10, 0), (1, "mask"): (5, 0),
+            (9, "image"): (10, 0), (9, "mask"): (5, 0),
+            (3, "original_black_image"): (10, 0), (3, "subject_mask"): (5, 0),
+            (3, "subject_rgba"): (9, 0), (12, "images"): (3, 0),
+            (7, "images"): (3, 1), (11, "images"): (3, 2),
+        })
+        icon = nodes[3]
+        schema = suite.NODE_CLASS_MAPPINGS[icon["type"]].INPUT_TYPES()
+        self.assertEqual([p["name"] for p in icon["inputs"]], [*schema["required"], *schema["optional"]])
+        settings = icon["widgets_values_named"]
+        self.assertEqual(icon["widgets_values"], [
+            settings[p["name"]] for p in icon["inputs"] if "widget" in p
+        ])
+        for key, value in {
+            "fx_mode": "ae_auto", "fx_strength": 1.0, "alpha_cutoff": 0.0,
+            "enable_edge_fade": True, "edge_fade_shape": "bottom_natural",
+            "edge_guard_percent": 0.0, "edge_feather_percent": 5.6,
+            "target_size": 1280, "thumbnail_size": 168, "preview_scale": 1.06,
+            "preview_canvas_size": 1680, "output_padding": 8,
+        }.items():
+            self.assertEqual(settings[key], value)
+
     def test_bundled_assets_match_manifest(self):
         for filename, metadata in self.assets.EXAMPLE_ASSET_MANIFEST.items():
             path = self.assets.EXAMPLE_ASSET_DIR / filename

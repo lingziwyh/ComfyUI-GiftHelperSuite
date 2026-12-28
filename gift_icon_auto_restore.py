@@ -14,6 +14,7 @@ BCHW tensors so PyTorch interpolation behaves consistently for RGB and alpha.
 
 from __future__ import annotations
 
+import logging
 import math
 import pathlib
 from typing import Optional
@@ -21,11 +22,15 @@ from typing import Optional
 import torch
 import torch.nn.functional as F
 
+from .ae_rgba_tools import AEAlphaOverRGBA, AEUnmultRGBA
 from .gift_chroma_master.core.utils import image_bhwc_to_bchw, mask_to_bchw
 
 
 CATEGORY = "GiftHelperSuite/Icon"
 _PREVIEW_BACKGROUND_CPU: Optional[torch.Tensor] = None
+_EDGE_SHAPES = ("all_edges", "bottom_arc", "bottom_arc_safe", "bottom_natural")
+_NATURAL_HEM_RISE = 0.073
+_NATURAL_CORNER_RADIUS = 0.14  # Approximate corner markers on the 1340 px preview guide.
 
 
 def _float(default, minimum, maximum, step=0.01, *, advanced=False, tooltip=None):
@@ -102,6 +107,51 @@ def _interpolate(
         return F.interpolate(tensor, **kwargs)
 
 
+def _auto_unmult_levels(
+    source: torch.Tensor, subject_alpha: torch.Tensor
+) -> tuple[float, float]:
+    """Estimate a black point and light-alpha gamma for one CHW image."""
+    # Sample the perimeter of a 16x16 grid. Nearest preserves the noise peaks
+    # and samples a differently sized subject matte at the same positions.
+    def perimeter(image):
+        small = F.interpolate(image[None], size=(256, 256), mode="nearest-exact")[0]
+        tiles = small.reshape(-1, 16, 16, 16, 16).transpose(2, 3)
+        border = torch.cat(
+            (tiles[:, 0], tiles[:, -1], tiles[:, 1:-1, 0], tiles[:, 1:-1, -1]), dim=1
+        )
+        return border.flatten(2)
+
+    samples = torch.cat((perimeter(source), perimeter(subject_alpha)), dim=0).float().cpu()
+    rgb = samples[:3] * 255.0
+    peak = rgb.amax(dim=0)
+    # Reject subject, invisible source RGB, highlights and colored light.
+    valid = (samples[-1] <= 0.02) & (peak <= 40) & (peak - rgb.amin(dim=0) <= 6.0001)
+    if source.shape[0] == 4:
+        valid &= samples[3] >= 0.98
+    usable = valid.float().mean(dim=1) >= 0.75
+    if usable.sum() < 16:
+        return 0.0, 1.0
+
+    levels = peak.masked_fill(~valid, torch.nan)[usable]
+    centers, highs = torch.nanquantile(levels, levels.new_tensor([0.5, 0.99]), dim=1)
+    low, center, high = torch.quantile(centers, centers.new_tensor([0.1, 0.5, 0.9])).tolist()
+    if center < 0.5 or high - low > 10:
+        # Pure black or inconsistent dark regions. Favor faint light over clipping.
+        return 0.0, 1.0
+    # A local 99th percentile captures noise. Median and MAD across tiles
+    # prevent a few bright edges or small stars from lifting the whole floor.
+    typical = highs.median()
+    noise_limit = typical + 3.0 * (highs - typical).abs().median()
+    # Allow for one float32 rounding step at the threshold on GPU. Even an
+    # invisible residual alpha can otherwise change the initial crop bounds.
+    black = math.ceil(min(float(noise_limit), center + 10.0) - 1e-4) / 255.0 + 1e-7
+    # Solve ((t - black) / (1 - black)) ** gamma = t. Recover the brightness
+    # of glow above this anchor without making it too opaque on light backgrounds.
+    anchor = max(0.10, 2.0 * black)
+    gamma = math.log(anchor) / math.log((anchor - black) / (1.0 - black))
+    return black, max(0.75, min(1.0, gamma))
+
+
 def _estimate_black_statistics(intensity: torch.Tensor) -> tuple[float, float]:
     """Estimate the black floor and visible noise amplitude from the canvas border."""
     height, width = intensity.shape
@@ -155,6 +205,237 @@ def _procedural_edge_guard(
     # Multiplication makes both axes participate at a corner, producing the
     # rounded soft shape used by the former hand-authored safety matte.
     return (y_ramp[:, None] * x_ramp[None, :]).clamp(0.0, 1.0)
+
+
+def _feather_bottom_arc(
+    rgba: torch.Tensor, margin_percent: float, feather_percent: float, *, fit_guide: bool = False
+) -> None:
+    """Apply the ICON guide's lower arc to a fitted square in place, in straight alpha."""
+    size = rgba.shape[-1]
+    alpha = rgba[3]
+    coord = torch.arange(size, device=rgba.device, dtype=torch.float32)
+    radius = (size - 1) * 0.5
+    # A wide crop can leave a transparent gap below a flat, clipped hem.
+    bottom = torch.where(alpha.amax(dim=1) > 0.5 / 255.0, coord, 0.0).amax()
+    start = int(0.70 * (size - 1))
+    rows = coord[start:, None]
+    x_squared = (coord[None, :] - radius).square()
+    margin = size * float(margin_percent) / 100.0
+    width = max(1.0, size * float(feather_percent) / 100.0)
+    if fit_guide:
+        # Preserve the inscribed circle at the sides. A shallower arc tangent
+        # to the hem closes the gap in the middle without a horizontal cut.
+        guide = radius - torch.sqrt(x_squared + (rows - radius).square())
+        hem_radius = 2.0 * radius
+        hem = hem_radius - torch.sqrt(x_squared + (rows - bottom + hem_radius).square())
+        # A smooth minimum rounds the junction and stays inside both arcs.
+        join = (size - 1 - bottom).clamp(min=1e-4, max=width)
+        overlap = (join - (guide - hem).abs()).clamp_min(0.0)
+        inside = torch.minimum(guide, hem) - overlap.square() / (4.0 * join)
+    else:
+        y = rows - (bottom - radius)
+        inside = radius - torch.sqrt(x_squared + y.square())
+    arc = _smoothstep(inside, margin, margin + width)
+    # Ease in at the lower sides so neither the top nor the side glow is
+    # clipped by a full circular mask. Never re-fit after this operation.
+    blend = _smoothstep(rows / (size - 1), 0.70, 0.78)
+    keep = 1.0 - blend * (1.0 - arc)
+    # The fitted canvas belongs to this export. Work on its lower strip only.
+    alpha[start:].mul_(keep)
+    rgba[:3, start:].masked_fill_(keep[None] == 0, 0.0)
+
+
+def _edge_contact_profile(strip: torch.Tensor, radius: int) -> Optional[torch.Tensor]:
+    """Locate continuous 3x3 cuts. Ignore single sparks and one-pixel matte residue."""
+    if min(strip.shape) < 3:
+        return None
+    profile = strip.amin(dim=0).float()
+    hit = (profile > 2.0 / 255.0).float()[None, None]
+    hit = -F.max_pool1d(-F.pad(hit, (1, 1)), 3, 1)
+    if not bool(hit.any()):
+        return None
+    # Extend just past each cut, then soften its two ends along the edge.
+    hit = F.max_pool1d(hit, 2 * radius + 1, 1, radius)
+    blur = radius // 2
+    return F.avg_pool1d(hit, 2 * blur + 1, 1, blur, count_include_pad=False)
+
+
+def _connected_to_edge(strip: torch.Tensor, edge: str) -> torch.Tensor:
+    """Keep the soft ends of a cut, but stop before a separate silhouette."""
+    vertical = edge in ("left", "right")
+    values = strip.T if vertical else strip
+    reverse = edge in ("right", "bottom")
+    if reverse:
+        values = values.flip(0)
+    connected = (values <= 0).cumsum(dim=0, dtype=torch.int32) == 0
+    if edge != "bottom":
+        # The top and side profiles spread a little past the cut. A clear
+        # leading pixel there is part of the taper, not an internal gap.
+        touches = values[:3].amin(dim=0) > 2.0 / 255.0
+        connected = connected | ~touches
+    if reverse:
+        connected = connected.flip(0)
+    return connected.T if vertical else connected
+
+
+def _natural_bottom_alpha(
+    alpha: torch.Tensor, subject: torch.Tensor, margin_percent: float, feather_percent: float
+) -> Optional[torch.Tensor]:
+    """Let the subject define the hem and extend it across clipped bottom light."""
+    height, width = alpha.shape
+    # Test the subject before light recovery. Isolated sparks and faint matte
+    # residue must not reposition a free-standing ICON or trigger a fade.
+    contact = subject[-min(3, subject.shape[0]):].amin(dim=0).float()[None, None]
+    window = max(1, round(subject.shape[1] * 0.004))
+    contact = F.avg_pool1d(contact, 2 * window + 1, 1, window, count_include_pad=False)
+    contact = _smoothstep(contact, 0.15, 0.45)
+    # Test on the actual output grid. A thin contact can disappear when
+    # downsampling the mask, leaving a zero denominator for the centroid.
+    contact = F.interpolate(contact, size=width, mode="linear", align_corners=False)
+    if not bool((contact >= 0.5).any()):
+        return None
+    # Give sloping fabric room to travel sideways as it rises from the cut.
+    # Leave separate, intact silhouettes outside these spans alone.
+    reach = max(1, round(width * 0.045))
+    support = F.max_pool1d(contact, 2 * reach + 1, 1, reach)
+    blur = max(1, reach // 2)
+    support = F.avg_pool1d(support, 2 * blur + 1, 1, blur, count_include_pad=False)[0, 0]
+    x = (torch.arange(width, device=alpha.device, dtype=torch.float32) + 0.5) / width
+    weight = contact[0, 0]
+    center = 0.5 + ((weight * (x - 0.5)).sum() / weight.sum() * 0.5).clamp(-0.08, 0.08)
+    # Two shallow shoulders meet with a horizontal tangent. Follow the weight
+    # of the cut rather than clipping the sides to the preview circle.
+    u = (x - center).abs() / torch.where(x < center, center, 1.0 - center)
+    side = float(min(height, width))
+    inset = side * float(margin_percent) / 100.0
+    feather = max(1.0, side * float(feather_percent) / 100.0)
+    # Ease the slope at both ends. A circular or quadratic cut keeps getting
+    # steeper toward the outer corners and takes away the flared fabric.
+    shoulder_height = side * _NATURAL_HEM_RISE
+    rise = shoulder_height * _smoothstep(u, 0.0, 1.0)
+    softness = feather * (1.0 + 0.5 * _smoothstep(u, 0.48, 1.0))
+    depth = min(height, math.ceil(inset + shoulder_height + feather * 1.5) + 1)
+    y = torch.arange(depth - 1, -1, -1, device=alpha.device, dtype=torch.float32)[:, None]
+    fade = _smoothstep((y - rise - inset) / softness, 0.0, 1.0)
+    # Recover smoke outside the subject's cut spans without shifting the arc
+    # center, extending the framing or fading any overlapping span twice.
+    spill = _edge_contact_profile(alpha[-3:] * (1.0 - support), max(2, round(side * 0.018)))
+    if spill is not None:
+        extended = torch.maximum(support, spill[0, 0])
+        support = torch.where(_connected_to_edge(alpha[-depth:], "bottom"), extended, support)
+    keep = 1.0 - support * (1.0 - fade)
+    result = alpha.clone()
+    result[-depth:].mul_(keep)
+    return result
+
+
+def _natural_edge_contacts(
+    alpha: torch.Tensor, bounds: tuple[int, int, int, int], *, hem_strip: Optional[torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    """Find original edge cuts, including bottom light when no hem was needed."""
+    y0, y1, x0, x1 = bounds
+    height, width = alpha.shape
+    contacts = {}
+    # A tight crop can put a complete object on an export edge. Only inspect
+    # edges that were already present in the source, before any fitting.
+    for edge, at_border, strip, start, end in (
+        ("top", y0 == 0, alpha[:3], x0, x1),
+        ("bottom", hem_strip is None and y1 == height, alpha[-3:], x0, x1),
+        ("left", x0 == 0, alpha[:, :3].T, y0, y1),
+        ("right", x1 == width, alpha[:, -3:].T, y0, y1),
+    ):
+        if not at_border:
+            continue
+        hit = _edge_contact_profile(strip, max(2, round(min(height, width) * 0.018)))
+        if hit is not None:
+            contacts[edge] = hit[..., start:end]
+    if hem_strip is not None and ("left" in contacts or "right" in contacts):
+        # The original bottom identifies the join even where the hem is now transparent.
+        hit = _edge_contact_profile(hem_strip, max(2, round(min(height, width) * 0.018)))
+        if hit is not None:
+            contacts["hem"] = hit[..., x0:x1]
+    return contacts
+
+
+def _feather_natural_edges(
+    rgba: torch.Tensor, subject: torch.Tensor, contacts: dict[str, torch.Tensor],
+    margin_percent: float, feather_percent: float,
+) -> None:
+    """Join adjacent cuts with round corners inside the fitted content, excluding padding."""
+    side = min(rgba.shape[-2:])
+    inset = side * float(margin_percent) / 100.0
+    feather = max(1.0, 0.9 * side * float(feather_percent) / 100.0)
+    depth = min(side, math.ceil(inset + feather))
+    dist = torch.arange(depth, device=rgba.device, dtype=torch.float32)[:, None]
+    fade = _smoothstep(dist, inset, inset + feather)
+    guard = torch.ones_like(rgba[3])
+    # Only the subject matte can identify a separate solid silhouette. Gaps
+    # between dim particles must not interrupt the ramp on a continuous glow.
+    matte = F.interpolate(
+        subject[None, None].float(), size=guard.shape, mode="bilinear", align_corners=False
+    )[0, 0]
+    weights = {}
+    for edge, contact in contacts.items():
+        vertical = edge in ("left", "right")
+        length = guard.shape[0] if vertical else guard.shape[1]
+        weight = F.interpolate(contact, size=length, mode="linear", align_corners=False)[0, 0]
+        weights[edge] = weight
+        if edge == "hem":
+            continue  # Already feathered before resizing. Only round the join.
+        reverse = edge in ("right", "bottom")
+        region = slice(-depth, None) if reverse else slice(0, depth)
+        index = (slice(None), region) if vertical else (region, slice(None))
+        strip = guard[index]
+        keep = 1.0 - weight * (1.0 - (fade.flip(0) if reverse else fade))
+        keep = keep.T if vertical else keep
+        connected = _connected_to_edge(rgba[3][index], edge)
+        detached = 1.0 if edge == "bottom" else keep + (1.0 - keep) * matte[index]
+        keep = torch.where(connected, keep, detached)
+        torch.minimum(strip, keep, out=strip)
+
+    # In a corner the distance to a rounded rectangle is R - hypot(R-x,R-y).
+    # Work only in the small boxes where two original cut spans overlap.
+    radius = min(side * 0.5, inset + side * _NATURAL_CORNER_RADIUS)
+    n = math.ceil(radius)
+    x = torch.arange(n, device=rgba.device, dtype=torch.float32)[None, :]
+    for horizontal in ("top", "bottom", "hem"):
+        if horizontal not in weights:
+            continue
+        rise = side * _NATURAL_HEM_RISE if horizontal == "hem" else 0.0
+        rows = min(side, math.ceil(radius + rise))
+        ys = slice(0, rows) if horizontal == "top" else slice(-rows, None)
+        y = torch.arange(rows, device=rgba.device, dtype=torch.float32)
+        if horizontal != "top":
+            y = y.flip(0)
+        y = y[:, None] - rise
+        if horizontal == "hem":
+            # Follow the half-opacity contour through the tail of the existing
+            # hem. This also keeps the normalization below away from zero.
+            y = y.clamp_min(inset + 0.5 * min(feather, radius - inset))
+        distance = radius - torch.hypot(radius - x, radius - y)
+        curve = _smoothstep(distance, inset, inset + feather)
+        if horizontal == "hem":
+            # Apply only the additional bend. At the horizontal tangent this
+            # ratio is 1, leaving the original curved fade unchanged.
+            curve = curve / _smoothstep(y, inset, inset + feather)
+        for vertical in ("left", "right"):
+            if vertical not in weights:
+                continue
+            xs = slice(0, n) if vertical == "left" else slice(-n, None)
+            joint = torch.minimum(weights[vertical][ys, None], weights[horizontal][None, xs])
+            rounded = curve if vertical == "left" else curve.flip(1)
+            keep = 1.0 - joint * (1.0 - rounded)
+            alpha = rgba[3, ys, xs]
+            connected = _connected_to_edge(alpha, vertical)
+            if horizontal == "top":
+                connected = connected & _connected_to_edge(alpha, horizontal)
+            keep = torch.where(connected, keep, keep + (1.0 - keep) * matte[ys, xs])
+            if horizontal == "bottom":
+                keep = torch.where(_connected_to_edge(alpha, horizontal), keep, 1.0)
+            corner = guard[ys, xs]
+            torch.minimum(corner, keep, out=corner)
+    rgba[3].mul_(guard)
+    rgba[:3].masked_fill_(guard[None] == 0, 0.0)
 
 
 def _optional_mask_to_bchw(
@@ -279,7 +560,10 @@ def _resize_rgba_exact(rgba: torch.Tensor, height: int, width: int) -> torch.Ten
     return torch.cat((resized_rgb.clamp(0.0, 1.0), resized_alpha), dim=0)
 
 
-def _fit_rgba_to_square(rgba: torch.Tensor, size: int, padding: int) -> torch.Tensor:
+def _fit_rgba_to_square(
+    rgba: torch.Tensor, size: int, padding: int, *,
+    contacts=None, subject=None, margin_percent=0.0, feather_percent=0.0,
+) -> torch.Tensor:
     """Scale the long side into a transparent square and center the short side."""
     usable = int(size) - 2 * int(padding)
     if usable <= 0:
@@ -292,7 +576,10 @@ def _fit_rgba_to_square(rgba: torch.Tensor, size: int, padding: int) -> torch.Te
     canvas = torch.zeros((4, int(size), int(size)), device=rgba.device, dtype=rgba.dtype)
     top = (int(size) - new_h) // 2
     left = (int(size) - new_w) // 2
-    canvas[:, top : top + new_h, left : left + new_w] = resized
+    fitted = canvas[:, top : top + new_h, left : left + new_w]
+    fitted.copy_(resized)
+    if contacts:
+        _feather_natural_edges(fitted, subject, contacts, margin_percent, feather_percent)
     return canvas
 
 
@@ -425,13 +712,14 @@ class GiftIconAutoRestore:
     RETURN_TYPES = ("IMAGE", "IMAGE", "IMAGE")
     RETURN_NAMES = ("preview", "icon_1280_rgba", "icon_168_rgba")
     OUTPUT_TOOLTIPS = (
-        "ICON composited over preview_background; checkerboard when no background is connected.",
+        "ICON composited over preview_background or the bundled ICON guide.",
         "Tight-cropped RGBA, long side fitted to target_size, transparent short-side padding.",
-        "Premultiplied-alpha thumbnail derived from the standard ICON.",
+        "Straight RGBA thumbnail resized from the same source crop as the standard ICON.",
     )
     DESCRIPTION = (
-        "Restores glow/translucency from the original black-background render, crops from "
-        "the combined final alpha, and exports standard transparent gift ICON sizes."
+        "Restore light from the original black render and export transparent ICONs. "
+        "ae_auto estimates black point and gamma per image. ae_full uses manual levels. "
+        "legacy_auto preserves the original adaptive recovery."
     )
 
     @classmethod
@@ -440,7 +728,7 @@ class GiftIconAutoRestore:
             "required": {
                 "subject_rgba": (
                     "IMAGE",
-                    {"tooltip": "Klein + Gift Chroma Master Pack RGBA output at the original canvas size."},
+                    {"tooltip": "Straight RGB or RGBA subject, e.g. Gift Chroma Master Pack RGBA."},
                 ),
                 "subject_mask": (
                     "MASK",
@@ -463,8 +751,8 @@ class GiftIconAutoRestore:
                     0.50,
                     0.001,
                     tooltip=(
-                        "AE Unmult black point. Default 0.105 matches the former #380 chain "
-                        "and keeps glow edges continuous without revealing black-floor noise."
+                        "Ignored in ae_auto. ae_full uses this directly. Use 0 for pure black. "
+                        "legacy_auto may raise it based on border noise."
                     ),
                 ),
                 "fx_reach": _float(
@@ -473,14 +761,14 @@ class GiftIconAutoRestore:
                     1.0,
                     0.01,
                     advanced=True,
-                    tooltip="Maximum effect search distance relative to subject size.",
+                    tooltip="legacy_auto only: effect search distance relative to subject size.",
                 ),
                 "fx_edge_feather": _int(
                     32,
                     0,
                     256,
                     advanced=True,
-                    tooltip="Softens the subject-shaped effect search region.",
+                    tooltip="legacy_auto only: soften the effect search region.",
                 ),
                 "alpha_cutoff": _float(
                     0.002,
@@ -495,8 +783,8 @@ class GiftIconAutoRestore:
                     {
                         "default": True,
                         "tooltip": (
-                            "Fade subject and effects before the source canvas edge so cropped "
-                            "arms/close-ups cannot leave a straight hard boundary."
+                            "Enable the built-in matte. Choose the edge treatment "
+                            "in edge_fade_shape. A custom edge_guard_mask takes precedence."
                         ),
                     },
                 ),
@@ -507,8 +795,8 @@ class GiftIconAutoRestore:
                     0.1,
                     advanced=True,
                     tooltip=(
-                        "Fully rejected border width as a percentage of the short canvas side. "
-                        "Default 0 keeps every non-edge pixel available."
+                        "Inset in percent of the short side. In either arc mode this moves the "
+                        "transparent boundary inward from the bottom arc."
                     ),
                 ),
                 "edge_feather_percent": _float(
@@ -518,8 +806,9 @@ class GiftIconAutoRestore:
                     0.1,
                     advanced=True,
                     tooltip=(
-                        "Narrow soft transition at the outer canvas edge. Default 2.5% is "
-                        "about 32 px on a 1280 image, leaving the central 95% untouched."
+                        "Feather width in percent of the short side. bottom_natural uses "
+                        "the source for the hem and 90% of this width on other fitted edge cuts. "
+                        "The two arc modes use the fitted square."
                     ),
                 ),
                 "min_effect_visibility": _float(
@@ -529,8 +818,7 @@ class GiftIconAutoRestore:
                     0.001,
                     advanced=True,
                     tooltip=(
-                        "Minimum premultiplied RGB contribution considered visible. "
-                        "The automatic border-noise estimate can raise this threshold."
+                        "legacy_auto only: minimum margin above the estimated black floor."
                     ),
                 ),
                 "crop_padding": _int(
@@ -586,8 +874,39 @@ class GiftIconAutoRestore:
                     {
                         "tooltip": (
                             "Optional custom safety matte: 1=keep, 0=fade. "
-                            "Overrides the generated rounded edge guard."
+                            "Overrides all built-in edge fade shapes."
                         )
+                    },
+                ),
+                "fx_mode": (
+                    ["legacy_auto", "ae_full", "ae_auto"],
+                    {
+                        "default": "legacy_auto",
+                        "tooltip": (
+                            "ae_auto estimates black point and gamma per image from dark, "
+                            "neutral background tiles. ae_full uses manual levels. Both recover "
+                            "full-frame light under the subject. For full light use strength 1, "
+                            "cutoff 0 and edge fade off. legacy_auto retains the old algorithm."
+                        )
+                    },
+                ),
+                "unmult_alpha_gamma": _float(
+                    1.0, 0.05, 5.0, 0.01,
+                    tooltip="ae_full only: gamma of the Unmult light alpha before compositing.",
+                ),
+                "edge_fade_shape": (
+                    list(_EDGE_SHAPES),
+                    {
+                        "default": "all_edges",
+                        "tooltip": (
+                            "bottom_natural keeps source framing when the subject touches the "
+                            "bottom, softens cut spans and allows breakouts past the guide circle. "
+                            "Clipped bottom light follows the hem or fades locally without one. "
+                            "Adjacent cuts follow a rounded rectangle with a 14% corner radius. "
+                            "Transparent gaps protect detached subject details. "
+                            "Try 5.6% feather. bottom_arc_safe follows the guide, bottom_arc "
+                            "follows the hem and all_edges fades all four sides."
+                        ),
                     },
                 ),
             },
@@ -617,15 +936,134 @@ class GiftIconAutoRestore:
         performance_mode="auto",
         preview_background=None,
         edge_guard_mask=None,
+        fx_mode="legacy_auto",
+        unmult_alpha_gamma=1.0,
+        edge_fade_shape="all_edges",
     ):
+        if fx_mode not in ("legacy_auto", "ae_full", "ae_auto"):
+            raise ValueError("fx_mode must be legacy_auto, ae_full or ae_auto")
+        if edge_fade_shape not in _EDGE_SHAPES:
+            raise ValueError(f"edge_fade_shape must be one of {_EDGE_SHAPES}")
+        built_in = bool(enable_edge_fade) and edge_guard_mask is None
+        bottom_arc = built_in and edge_fade_shape in ("bottom_arc", "bottom_arc_safe")
+        natural = built_in and edge_fade_shape == "bottom_natural"
         subject_rgb, embedded_alpha = image_bhwc_to_bchw(subject_rgba)
         output_device = subject_rgb.device
         process_device = _resolve_processing_device(subject_rgb, str(performance_mode))
         subject_rgb = subject_rgb.to(device=process_device)
+        if embedded_alpha is not None:
+            embedded_alpha = embedded_alpha.to(device=process_device)
+
+        frames = self._restore_frames(
+            subject_rgb, embedded_alpha, subject_mask, original_black_image,
+            fx_strength, unmult_black_point, fx_reach, fx_edge_feather, alpha_cutoff,
+            built_in and edge_fade_shape == "all_edges", edge_guard_percent, edge_feather_percent,
+            min_effect_visibility, edge_guard_mask, fx_mode, unmult_alpha_gamma,
+            include_subject=True,
+        )
+
+        icons = []
+        thumbnails = []
+        for index, (output_rgb, output_alpha, subject) in enumerate(frames):
+            height, width = output_alpha.shape
+            preserve_frame = False
+            hem_strip = None
+            if natural:
+                softened = _natural_bottom_alpha(
+                    output_alpha, subject, edge_guard_percent, edge_feather_percent
+                )
+                if softened is not None:
+                    # Re-fitting after feathering would pull the hem away from
+                    # the reference line and change the scale of the subject.
+                    hem_strip = output_alpha[-3:]
+                    output_alpha = softened
+                    output_rgb = torch.where(softened[None] > 0, output_rgb, 0.0)
+                    preserve_frame = True
+            final_bounds = _bounds(output_alpha, float(alpha_cutoff))
+            if final_bounds is None:
+                raise ValueError(f"final alpha for batch item {index} is empty")
+            fg_y_min, fg_y_max, fg_x_min, fg_x_max = (
+                (0, height, 0, width) if preserve_frame else final_bounds
+            )
+            padding = int(crop_padding)
+            fg_y_min = max(0, fg_y_min - padding)
+            fg_y_max = min(height, fg_y_max + padding)
+            fg_x_min = max(0, fg_x_min - padding)
+            fg_x_max = min(width, fg_x_max + padding)
+            contacts = _natural_edge_contacts(
+                output_alpha, (fg_y_min, fg_y_max, fg_x_min, fg_x_max), hem_strip=hem_strip,
+            ) if natural else None
+            cropped_subject = None
+            if contacts:
+                matched = _interpolate(subject[None, None], (height, width))[0, 0]
+                cropped_subject = matched[fg_y_min:fg_y_max, fg_x_min:fg_x_max]
+            cropped = torch.cat((output_rgb, output_alpha.unsqueeze(0)), dim=0)[
+                :, fg_y_min:fg_y_max, fg_x_min:fg_x_max
+            ]
+            standard_padding = min(
+                int(output_padding),
+                max(0, (int(target_size) - 1) // 2),
+            )
+            thumbnail_padding = min(
+                int(round(int(output_padding) * int(thumbnail_size) / int(target_size))),
+                max(0, (int(thumbnail_size) - 1) // 2),
+            )
+            standard_icon = _fit_rgba_to_square(
+                cropped,
+                int(target_size),
+                standard_padding,
+                contacts=contacts, subject=cropped_subject,
+                margin_percent=edge_guard_percent, feather_percent=edge_feather_percent,
+            )
+            thumbnail_icon = _fit_rgba_to_square(
+                cropped,
+                int(thumbnail_size),
+                thumbnail_padding,
+                contacts=contacts, subject=cropped_subject,
+                margin_percent=edge_guard_percent, feather_percent=edge_feather_percent,
+            )
+            # Never expand a newly transparent edge back out to the hard limit.
+            if not preserve_frame and not contacts and int(crop_padding) == 0:
+                # Sub-quantization alpha tails must not set the 8-bit PNG bounds.
+                export_visibility = max(float(alpha_cutoff), 0.5 / 255.0)
+                standard_icon = _refit_visible_rgba(
+                    standard_icon, int(target_size), export_visibility, standard_padding
+                )
+                thumbnail_icon = _refit_visible_rgba(
+                    thumbnail_icon, int(thumbnail_size), export_visibility, thumbnail_padding
+                )
+            if bottom_arc:
+                for canvas in (standard_icon, thumbnail_icon):
+                    _feather_bottom_arc(
+                        canvas, edge_guard_percent, edge_feather_percent,
+                        fit_guide=edge_fade_shape == "bottom_arc_safe",
+                    )
+            icons.append(standard_icon)
+            thumbnails.append(thumbnail_icon)
+
+        icon_rgba = torch.stack(icons).clamp(0.0, 1.0)
+        thumbnail = torch.stack(thumbnails).clamp(0.0, 1.0)
+        preview = _preview_composite(
+            icon_rgba, preview_background, float(preview_scale), int(preview_canvas_size)
+        )
+        icon_image = icon_rgba.permute(0, 2, 3, 1).contiguous()
+        thumbnail_image = thumbnail.permute(0, 2, 3, 1).contiguous()
+        return (
+            preview.to(device=output_device),
+            icon_image.to(device=output_device),
+            thumbnail_image.to(device=output_device),
+        )
+
+    @staticmethod
+    def _restore_frames(
+        subject_rgb, embedded_alpha, subject_mask, original_black_image,
+        fx_strength, unmult_black_point, fx_reach, fx_edge_feather, alpha_cutoff,
+        enable_edge_fade, edge_guard_percent, edge_feather_percent,
+        min_effect_visibility, edge_guard_mask, fx_mode, unmult_alpha_gamma,
+        *, include_subject=False,
+    ):
         if embedded_alpha is None:
             embedded_alpha = torch.ones_like(subject_rgb[:, :1])
-        else:
-            embedded_alpha = embedded_alpha.to(device=process_device)
         batch, _, height, width = subject_rgb.shape
         device, dtype = subject_rgb.device, subject_rgb.dtype
         foreground = mask_to_bchw(
@@ -640,7 +1078,16 @@ class GiftIconAutoRestore:
         if foreground is None:
             raise ValueError("subject_mask is required")
 
-        source_rgb, _ = image_bhwc_to_bchw(original_black_image)
+        source_rgb, source_alpha = image_bhwc_to_bchw(original_black_image)
+        if fx_mode in ("ae_full", "ae_auto"):
+            batch = max(batch, source_rgb.shape[0])
+            height, width = source_rgb.shape[-2:]
+            subject_rgb = _match_batch(subject_rgb, batch, "subject_rgba")
+            foreground = _match_batch(foreground, batch, "subject_mask")
+            if source_alpha is not None:
+                source_alpha = _match_batch(source_alpha, batch, "original alpha").to(
+                    device=device, dtype=dtype
+                )
         source_rgb = _match_batch(source_rgb, batch, "original_black_image").to(
             device=device, dtype=dtype
         )
@@ -673,17 +1120,55 @@ class GiftIconAutoRestore:
                 dtype=dtype,
             )
 
-        subject_alpha = (
-            torch.minimum(embedded_alpha, foreground) * edge_guard
-        ).clamp(0.0, 1.0)
+        subject_alpha = torch.minimum(embedded_alpha, foreground)
+        if fx_mode in ("ae_full", "ae_auto"):
+            # The mask can guide level estimation but never bounds the light.
+            unmult = AEUnmultRGBA()
+            over = AEAlphaOverRGBA()
+            for index in range(batch):
+                source = source_rgb[index]
+                if source_alpha is not None:
+                    source = torch.cat((source, source_alpha[index]), dim=0)
+                if fx_mode == "ae_auto":
+                    black, gamma = _auto_unmult_levels(source, subject_alpha[index])
+                    logging.info(
+                        "[GiftIconAutoRestore] ae_auto image %d/%d black_point=%.6f gamma=%.6f",
+                        index + 1, batch, black, gamma,
+                    )
+                else:
+                    black, gamma = float(unmult_black_point), float(unmult_alpha_gamma)
+                light, = unmult.unmult(
+                    source.movedim(0, -1).unsqueeze(0),
+                    mode="max_rgb", black_point=black, alpha_gamma=gamma,
+                )
+                subject = torch.cat((subject_rgb[index], subject_alpha[index]), dim=0)
+                composite, = over.alpha_over(
+                    background=light,
+                    foreground=subject.movedim(0, -1).unsqueeze(0),
+                    background_opacity=float(fx_strength),
+                    resize_foreground_to_background="bilinear",
+                    foreground_rgb_mode="straight_rgb_standard",
+                    output_rgb_mode="straight_alpha_standard",
+                )
+                rgb = composite[0, ..., :3].movedim(-1, 0)
+                alpha = composite[0, ..., 3]
+                if fx_mode == "ae_auto" and black > 0:
+                    # Remove a one-step matte residue only where no light survived.
+                    residue = (light[0, ..., 3] == 0) & (alpha <= 1.0 / 255.0 + 1e-7)
+                    alpha = alpha.masked_fill(residue, 0.0)
+                alpha = alpha * edge_guard[index, 0]
+                alpha = torch.where(alpha > float(alpha_cutoff), alpha, 0.0)
+                rgb = torch.where(alpha[None] > 0, rgb, 0.0)
+                yield (rgb, alpha, subject_alpha[index, 0]) if include_subject else (rgb, alpha)
+            return
+
+        subject_alpha = (subject_alpha * edge_guard).clamp(0.0, 1.0)
         subject_alpha = torch.where(
             subject_alpha > max(float(alpha_cutoff), 1.0e-6),
             subject_alpha,
             torch.zeros_like(subject_alpha),
         )
 
-        icons = []
-        thumbnails = []
         for index in range(batch):
             mask = foreground[index, 0] * edge_guard[index, 0]
             subject_bounds = _bounds(mask, max(float(alpha_cutoff), 0.002))
@@ -754,74 +1239,8 @@ class GiftIconAutoRestore:
                 output_rgb,
                 torch.zeros_like(output_rgb),
             )
-            final_bounds = _bounds(output_alpha, float(alpha_cutoff))
-            if final_bounds is None:
-                raise ValueError(f"final alpha for batch item {index} is empty")
-            fg_y_min, fg_y_max, fg_x_min, fg_x_max = final_bounds
-            padding = int(crop_padding)
-            fg_y_min = max(0, fg_y_min - padding)
-            fg_y_max = min(height, fg_y_max + padding)
-            fg_x_min = max(0, fg_x_min - padding)
-            fg_x_max = min(width, fg_x_max + padding)
-            cropped = torch.cat((output_rgb, output_alpha.unsqueeze(0)), dim=0)[
-                :, fg_y_min:fg_y_max, fg_x_min:fg_x_max
-            ]
-            standard_padding = min(
-                int(output_padding),
-                max(0, (int(target_size) - 1) // 2),
-            )
-            thumbnail_padding = min(
-                int(round(int(output_padding) * int(thumbnail_size) / int(target_size))),
-                max(0, (int(thumbnail_size) - 1) // 2),
-            )
-            standard_icon = _fit_rgba_to_square(
-                cropped,
-                int(target_size),
-                standard_padding,
-            )
-            thumbnail_icon = _fit_rgba_to_square(
-                cropped,
-                int(thumbnail_size),
-                thumbnail_padding,
-            )
-            if int(crop_padding) == 0:
-                # PNG alpha is normally exported at 8-bit precision. Values
-                # below half a quantization step round to zero and must not be
-                # allowed to leave an apparently empty border at either size.
-                export_visibility = max(float(alpha_cutoff), 0.5 / 255.0)
-                standard_icon = _refit_visible_rgba(
-                    standard_icon,
-                    int(target_size),
-                    export_visibility,
-                    standard_padding,
-                )
-                thumbnail_icon = _refit_visible_rgba(
-                    thumbnail_icon,
-                    int(thumbnail_size),
-                    export_visibility,
-                    thumbnail_padding,
-                )
-            icons.append(standard_icon)
-            # Derive the thumbnail from the tight source crop instead of from
-            # the padded 1280 canvas. This avoids a second resampling pass and
-            # keeps the thumbnail's own long edge fitted to its canvas.
-            thumbnails.append(thumbnail_icon)
-
-        icon_rgba = torch.stack(icons).clamp(0.0, 1.0)
-        thumbnail = torch.stack(thumbnails).clamp(0.0, 1.0)
-        preview = _preview_composite(
-            icon_rgba,
-            preview_background,
-            float(preview_scale),
-            int(preview_canvas_size),
-        )
-        icon_image = icon_rgba.permute(0, 2, 3, 1).contiguous()
-        thumbnail_image = thumbnail.permute(0, 2, 3, 1).contiguous()
-        return (
-            preview.to(device=output_device),
-            icon_image.to(device=output_device),
-            thumbnail_image.to(device=output_device),
-        )
+            frame = (output_rgb, output_alpha)
+            yield (*frame, subject_alpha[index, 0]) if include_subject else frame
 
 
 NODE_CLASS_MAPPINGS = {"GiftIconAutoRestore": GiftIconAutoRestore}

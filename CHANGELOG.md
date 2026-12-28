@@ -2,6 +2,14 @@
 
 版本号采用 `MAJOR.MINOR.PATCH`。以下 v0.1–v0.5 保留原 README 的历史记录；不为过去的提交补造发布日期。
 
+## v0.9.0 — 2026-12-28
+
+- 新增 [BLACK ICON 静图工作流](example_workflows/Gift_Black_Icon_BEN3.json)，使用套件内置的 BEN3 节点和 ComfyUI 核心节点。上传黑底图即可预览主体遮罩、线框和两档透明图。
+- `GiftIconAutoRestore` 增加 `ae_auto` 和 `ae_full`。按图估计黑点与 Gamma 或手动指定，在节点内对全图做 Max RGB Unmult，再将主体以正常模式合成到光效上方。
+- `bottom_natural` 根据主体触底位置保留构图并羽化下摆，覆盖主体外贴底烟雾。其余触边区域局部渐隐，相邻边以 14% 圆角连接。另提供两种圆弧模式。
+- 修复异尺寸遮罩的极窄触底区域可能导致非有限值的问题。局部边缘羽化遇到透明间隙时停止，保护分离的细节。
+- 保留原输入顺序、三路输出和 Klein 模板。未指定新选项的工作流沿用 `legacy_auto` 和 `all_edges`。详见 [ICON 使用说明](README_GIFT_ICON_AUTO_RESTORE.md)。
+
 ## v0.8.0 — 2026-12-25
 
 - 提供 [黑底 BEN3](example_workflows/Gift_Black_BEN3.json) 与 [中价 3D 智能纠偏](example_workflows/Gift_Mid3D_Hybrid.json) 示例。两图只使用 ComfyUI 核心及套件节点，保留 30 fps 输出和旧版模板。

@@ -2,6 +2,7 @@
 
 Choose a JSON file to drag into ComfyUI after installing GiftHelperSuite and its listed dependencies:
 
+- [BLACK ICON · BEN3 静图](Gift_Black_Icon_BEN3.json) · #10 上传黑底原图，#12 检查线框，#7 和 #11 查看两档透明图。
 - [黑底礼物 · BEN3 批量抠像](Gift_Black_BEN3.json) · 60 帧，#1 替换视频，#24 替换背景。
 - [中价 3D · BEN3 + RMBG 3.0 + MatAnyone2](Gift_Mid3D_Hybrid.json) · 124 帧，#13 替换视频，#8 替换背景，#58 控制示例分辨率。
 - [黑底礼物双通道抠像 / Black Background Dual Matting](Gift_Black_Background_Dual_Matting.json)
@@ -12,7 +13,22 @@ Choose a JSON file to drag into ComfyUI after installing GiftHelperSuite and its
 
 GiftHelperSuite installs the four bundled assets into `ComfyUI/input` on startup without overwriting existing files.
 
-**0.8.0 新示例** 只使用本套件和 ComfyUI 核心节点，默认 30 fps、写入临时目录。模型地址、离线准备和旧图迁移见[安装说明](../docs/INSTALL_080.md)。
+**0.8.0 的黑底 BEN3 和中价 3D 视频示例** 只使用本套件和 ComfyUI 核心节点，默认 30 fps、写入临时目录。模型地址、离线准备和旧图迁移见[安装说明](../docs/INSTALL_080.md)。
+
+## BLACK ICON
+
+Open [Gift_Black_Icon_BEN3.json](Gift_Black_Icon_BEN3.json) and replace the
+`GiftHelperSuite_Icon_Source.png` placeholder at #10 with a black-background
+render. The suite's #8 loader uses `models/BEN/ben3.pth` and can download it
+on first use. Choose CPU at #8 if CUDA is unavailable. The template uses
+ComfyUI core and GiftHelperSuite only.
+
+Check the BEN3 matte at #1 and the guide at #12. Save the transparent PNGs
+from #7 (1280) and #11 (168), or connect the corresponding RGBA outputs of
+#3 to Save Image for automatic file output. The template uses Preview Image
+and writes temporary previews. See the [ICON guide](../README_GIFT_ICON_AUTO_RESTORE.md).
+
+## Legacy workflows
 
 In the legacy video templates the loader and encoder nodes come from `ComfyUI-VideoHelperSuite`. The PostFX and Chroma examples require no model downloads; ICON and automatic matting have separate model requirements below.
 
